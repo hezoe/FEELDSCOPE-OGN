@@ -1,6 +1,6 @@
 {
   "name": "webapp",
-  "version": "1.4.51",
+  "version": "1.4.52",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -30,6 +30,6 @@
     "typescript": "^5"
   },
   "overrides": {
-    "minimatch@10": "^11.0.1"
+    "minimatch@10": "^11.0.10"
   }
 }
