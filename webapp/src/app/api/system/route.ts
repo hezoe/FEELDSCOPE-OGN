@@ -54,6 +54,8 @@ interface AirfieldConfig {
   latitude: number;
   longitude: number;
   elevation_m: number;
+  /** 離脱高度の表示の基準。agl=滑空場からの高さ(既定・従来どおり) / msl=海抜 */
+  releaseAltRef: "agl" | "msl";
 }
 
 const DEFAULT_AIRFIELD: AirfieldConfig = {
@@ -61,7 +63,24 @@ const DEFAULT_AIRFIELD: AirfieldConfig = {
   latitude: 36.0095,
   longitude: 139.818,
   elevation_m: 10,
+  releaseAltRef: "agl",
 };
+
+const AIRFIELD_NAME_MAX = 40;
+
+/** 画面から送られた滑空場設定を確かめる。おかしければ null(保存しない) */
+function parseAirfieldInput(body: Record<string, unknown>): AirfieldConfig | null {
+  const num = (v: unknown, lo: number, hi: number) =>
+    typeof v === "number" && Number.isFinite(v) && v >= lo && v <= hi ? v : null;
+  const name = typeof body.name === "string" ? body.name.replace(/[\u0000-\u001f\u007f]/g, "").trim() : null;
+  const latitude = num(body.latitude, -90, 90);
+  const longitude = num(body.longitude, -180, 180);
+  const elevation_m = num(body.elevation_m, -500, 9000);
+  const ref = body.releaseAltRef ?? "agl";
+  if (name === null || name.length > AIRFIELD_NAME_MAX || latitude === null || longitude === null ||
+      elevation_m === null || (ref !== "agl" && ref !== "msl")) return null;
+  return { name, latitude, longitude, elevation_m, releaseAltRef: ref };
+}
 
 async function loadAirfieldConfig(): Promise<AirfieldConfig> {
   try {
@@ -72,6 +91,7 @@ async function loadAirfieldConfig(): Promise<AirfieldConfig> {
       latitude: typeof parsed.latitude === "number" ? parsed.latitude : DEFAULT_AIRFIELD.latitude,
       longitude: typeof parsed.longitude === "number" ? parsed.longitude : DEFAULT_AIRFIELD.longitude,
       elevation_m: typeof parsed.elevation_m === "number" ? parsed.elevation_m : DEFAULT_AIRFIELD.elevation_m,
+      releaseAltRef: parsed.releaseAltRef === "msl" ? "msl" : "agl",
     };
   } catch {
     return DEFAULT_AIRFIELD;
@@ -816,12 +836,11 @@ export async function POST(request: Request) {
         return NextResponse.json({ ok: true, message: "シャットダウンします..." });
 
       case "airfield-save": {
-        const airfield: AirfieldConfig = {
-          name: body.name,
-          latitude: body.latitude,
-          longitude: body.longitude,
-          elevation_m: body.elevation_m,
-        };
+        // 型と範囲を確かめてから保存する(以前は送られた値をそのまま書いていた)
+        const airfield = parseAirfieldInput(body);
+        if (!airfield) {
+          return NextResponse.json({ error: "滑空場設定の値が正しくありません" }, { status: 400 });
+        }
         await saveAirfieldConfig(airfield);
         return NextResponse.json({ ok: true, airfield });
       }

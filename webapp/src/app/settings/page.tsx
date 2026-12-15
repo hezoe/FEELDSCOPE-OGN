@@ -323,6 +323,7 @@ export default function SettingsPage() {
                 <input
                   type="text"
                   value={units.airfield.name}
+                  maxLength={40}
                   onChange={(e) => setAirfield({ ...units.airfield, name: e.target.value })}
                   className="w-full px-3 py-1.5 text-sm rounded"
                   style={{
@@ -395,8 +396,37 @@ export default function SettingsPage() {
                 </div>
               </div>
               <p className="text-xs" style={{ color: "var(--color-text-secondary)" }}>
-                マップの中心位置、パス判定の基準点、ナビゲーションの滑空場名に反映されます
+                マップの中心位置、パス不足の警告(滑空比)・離脱距離・着陸の推定の基準点、ナビゲーションの滑空場名に反映されます。
+                <strong>受信機やアンテナを置いた場所ではなく、滑空場(滑走路)の位置</strong>を入れてください。
+                同じ滑空場で受信機を何台か使うときは、どの受信機にも同じ滑空場の座標を入れます。
               </p>
+              <div>
+                <label className="block text-sm font-medium mb-1" style={{ color: "var(--color-text-secondary)" }}>
+                  離脱高度の表示
+                </label>
+                <div className="flex flex-wrap gap-4 text-sm">
+                  {([
+                    ["agl", "滑空場からの高さ（QFE）"],
+                    ["msl", "海抜（QNH）"],
+                  ] as const).map(([v, label]) => (
+                    <label key={v} className="inline-flex items-center gap-1.5 cursor-pointer">
+                      <input
+                        type="radio"
+                        name="releaseAltRef"
+                        value={v}
+                        checked={(units.airfield.releaseAltRef ?? "agl") === v}
+                        onChange={() => setAirfield({ ...units.airfield, releaseAltRef: v })}
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+                <p className="text-xs mt-1" style={{ color: "var(--color-text-secondary)" }}>
+                  フライトログの離脱高度と CSV の高さの基準です。海抜は「滑空場からの高さ＋上の標高」で表示します
+                  （FLARM の高度は GPS 高度なので、気圧高度計とは数十 m ずれることがあります）。
+                  滑空比の警告や離着陸の検知は、どちらを選んでも滑空場からの高さで判定します。
+                </p>
+              </div>
             </div>
           </Card>
 

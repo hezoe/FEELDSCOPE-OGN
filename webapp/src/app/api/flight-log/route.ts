@@ -3,6 +3,7 @@ import { mkdir, readdir, unlink, writeFile } from "fs/promises";
 import { clientIpFromRequest, getAuthContext, isAuthorizedToMutate } from "@/lib/auth";
 import { rateOk } from "@/lib/rate-limit";
 import {
+  getFieldCheck,
   getFlightLog,
   getLaunching,
   getPhases,
@@ -120,7 +121,9 @@ function logFlightLogSet(ip: string, before: FlightLogEntry[], after: FlightLogE
 
 // GET /api/flight-log — 現在の飛行記録と、機体ごとの状態・発航中(曳航中・ウィンチ発航中)の機体
 export async function GET() {
-  return NextResponse.json({ entries: getFlightLog(), phases: getPhases(), launching: getLaunching() });
+  return NextResponse.json({
+    entries: getFlightLog(), phases: getPhases(), launching: getLaunching(), fieldCheck: getFieldCheck(),
+  });
 }
 
 // POST /api/flight-log — ブラウザからの手動編集

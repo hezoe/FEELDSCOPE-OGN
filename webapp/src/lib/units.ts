@@ -5,11 +5,35 @@ export type DistanceUnit = "km" | "nm";
 export type DisplayNameMode = "competition_id" | "registration" | "pilot";
 export type MapSource = "internet" | "offline";
 
+/**
+ * 離脱高度の表示の基準。agl=滑空場からの高さ(QFE・従来どおり) / msl=海抜(QNH)。
+ * 記録は常に滑空場からの高さで持ち、表示と手入力・CSV だけを切り替える
+ * (2026-12 長野: QNH 運用で標高が約 340m あるため海抜で見たい。QFE の滑空場もあるので選べるように)。
+ */
+export type ReleaseAltRef = "agl" | "msl";
+
 export interface AirfieldConfig {
   name: string;
   latitude: number;
   longitude: number;
   elevation_m: number;
+  /** 未設定(旧版の設定)は agl */
+  releaseAltRef?: ReleaseAltRef;
+}
+
+/** 記録(滑空場からの高さ m)を、表示の基準の高さ(m)にする */
+export function releaseAltForDisplay(aglM: number, airfield: AirfieldConfig): number {
+  return airfield.releaseAltRef === "msl" ? aglM + airfield.elevation_m : aglM;
+}
+
+/** 表示の基準で入力された高さ(m)を、記録(滑空場からの高さ m)に戻す */
+export function releaseAltFromDisplay(m: number, airfield: AirfieldConfig): number {
+  return airfield.releaseAltRef === "msl" ? m - airfield.elevation_m : m;
+}
+
+/** 離脱高度の基準の短い名前(表の見出し・CSV 用) */
+export function releaseAltRefLabel(airfield: AirfieldConfig): string {
+  return airfield.releaseAltRef === "msl" ? "海抜" : "滑空場から";
 }
 
 export const DEFAULT_AIRFIELD: AirfieldConfig = {
@@ -17,6 +41,7 @@ export const DEFAULT_AIRFIELD: AirfieldConfig = {
   latitude: 36.0095,
   longitude: 139.818,
   elevation_m: 10,
+  releaseAltRef: "agl",
 };
 
 export interface AdsbConfig {

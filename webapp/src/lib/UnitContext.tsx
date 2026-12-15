@@ -139,6 +139,7 @@ export function UnitProvider({ children }: { children: ReactNode }) {
           latitude: airfield.latitude,
           longitude: airfield.longitude,
           elevation_m: airfield.elevation_m,
+          releaseAltRef: airfield.releaseAltRef ?? "agl",
         }),
         signal: controller.signal,
       }).catch(() => {});

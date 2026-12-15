@@ -10,7 +10,10 @@ import {
   topicFor,
 } from "@/lib/mqtt-config";
 import { useUnits } from "@/lib/UnitContext";
-import { formatAltitude, formatSpeed, formatClimbRate, LABEL_SCALE, type DisplayNameMode, type DistanceUnit } from "@/lib/units";
+import {
+  formatAltitude, formatSpeed, formatClimbRate, LABEL_SCALE, releaseAltForDisplay, releaseAltFromDisplay,
+  releaseAltRefLabel, type AirfieldConfig, type AltitudeUnit, type DisplayNameMode, type DistanceUnit,
+} from "@/lib/units";
 import type {
   AircraftPosition,
   AircraftList,
@@ -22,7 +25,7 @@ import { AIRCRAFT_TYPE_OPTIONS } from "@/lib/types";
 import HelpHint from "@/components/HelpHint";
 import { lookupByDeviceId, hexAddress } from "@/lib/aircraft-id";
 // 飛行記録の検知と保持はサーバ側 (src/lib/flight-tracker.ts)。ここは表示と手動編集のみ。
-import type { FlightLogEntry, FlightPhase, LaunchKind } from "@/lib/flight-tracker";
+import type { FieldCheck, FlightLogEntry, FlightPhase, LaunchKind } from "@/lib/flight-tracker";
 
 // ── Colors ──
 const COLOR_NORMAL = "#2e7d32";   // green
@@ -419,6 +422,62 @@ function calcFlightDuration(takeoff: string, landing: string | null): string | n
   return `${String(h).padStart(2, "0")}+${String(m).padStart(2, "0")}`;
 }
 
+// ── フライトログの CSV 保存(2026-12 長野の要望) ──
+// Excel でそのまま開けるよう UTF-8 の BOM 付き・CRLF。日付が変わるとログは新しい日に
+// 切り替わるので、保存できるのは「その日の分」。高さ・距離は画面の単位と基準に合わせる。
+
+/** CSV の1マス。Excel が式として読まないよう、= + - @ などで始まる文字列には ' を前に付ける */
+function csvCell(v: string | number | null | undefined, text = true): string {
+  if (v == null) return "";
+  let t = String(v);
+  if (text && /^[=+\-@\t\r]/.test(t)) t = `'${t}`;
+  return /[",\r\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
+}
+
+function flightLogCsv(
+  entries: FlightLogEntry[],
+  day: string,
+  cnOf: (e: FlightLogEntry) => string | undefined,
+  altUnit: AltitudeUnit,
+  distUnit: DistanceUnit,
+  airfield: AirfieldConfig,
+): string {
+  const altLabel = `離脱高度(${altUnit}・${releaseAltRefLabel(airfield)})`;
+  const distLabel = `離脱距離(${distUnit})`;
+  const head = ["日付", "#", "登録番号", "CN", "離陸", "着陸", "飛行時間", altLabel, distLabel, "備考"];
+  const rows = entries.map((e, i) => {
+    const alt = e.releaseAlt != null ? releaseAltForDisplay(e.releaseAlt, airfield) : null;
+    const altOut = alt == null ? null : altUnit === "ft" ? Math.round(alt * 3.28084) : Math.round(alt);
+    const distOut = e.releaseDist == null ? null : (e.releaseDist / (distUnit === "nm" ? 1852 : 1000)).toFixed(1);
+    // 飛行時間は Excel が時刻として読める H:MM にする(画面は 00+07 の形)
+    const dur = e.landingTime != null ? calcFlightDuration(e.takeoffTime, e.landingTime) : null;
+    const durOut = dur ? `${Number(dur.slice(0, 2))}:${dur.slice(3)}` : null;
+    const notes: string[] = [];
+    if (e.releaseInferred) notes.push("離脱高度は曳航の相手の値");
+    if (e.landingEstimated) notes.push("着陸時刻は推定");
+    if (e.landingTime == null) notes.push(e.signalLost ? "信号途絶" : "飛行中");
+    if (e.landingTime === "") notes.push("着陸時刻不明");
+    const cn = cnOf(e);
+    return [
+      csvCell(day), csvCell(i + 1, false), csvCell(e.registration), csvCell(cn && cn !== e.registration ? cn : ""),
+      csvCell(e.takeoffTime), csvCell(e.landingTime ?? ""), csvCell(durOut),
+      csvCell(altOut, false), csvCell(distOut, false), csvCell(notes.join("・")),
+    ].join(",");
+  });
+  return "\uFEFF" + [head.map((h) => csvCell(h)).join(","), ...rows].join("\r\n") + "\r\n";
+}
+
+function downloadText(filename: string, text: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function isTowPlane(gliderType?: string, registration?: string, aircraftType?: string, dbType?: string): boolean {
   // Aircraft DB type takes highest priority
   if (dbType === "tow") return true;
@@ -791,6 +850,8 @@ export default function FlightMap() {
   const phasesRef = useRef<Record<string, FlightPhase>>({});
   /** 発航中(曳航中・ウィンチ発航中)の機体。右の一覧の「離陸中」アイコンに使う(サーバの判定) */
   const [launching, setLaunching] = useState<Record<string, LaunchKind>>({});
+  /** 今日の離陸地点と設定の滑空場の照合(座標が違いそうなら注意を出す) */
+  const [fieldCheck, setFieldCheck] = useState<FieldCheck | null>(null);
   /** 機体ごとに、ありえない位置を連続で弾いた回数 */
   const rejectCountsRef = useRef<Record<string, number>>({});
   /** 前回の掃除で見たログブック日。変わったら地図を片付ける */
@@ -896,6 +957,8 @@ export default function FlightMap() {
         server = data.entries || [];
         phases = data.phases || {};
         launchNow = data.launching || {};
+        const fc: FieldCheck | null = data.fieldCheck ?? null;
+        setFieldCheck((prev) => (JSON.stringify(prev) === JSON.stringify(fc) ? prev : fc));
       } catch {
         return; // サーバに届かない間は今の表示のまま
       }
@@ -2166,6 +2229,24 @@ export default function FlightMap() {
               フライトログ
               <span className="font-normal" style={{ color: "var(--color-text-secondary)" }}>({flightLog.length}件)</span>
               <HelpHint sectionId="map-flight-log" title="フライトログの説明" />
+              <button
+                type="button"
+                disabled={flightLog.length === 0}
+                onClick={() => {
+                  const day = logbookDay();
+                  const csv = flightLogCsv(
+                    flightLog, day,
+                    (e) => lookupDbRecord(aircraftDbRef.current, e.deviceId, e.registration)?.competition_id,
+                    units.altitude, units.distance, units.airfield,
+                  );
+                  downloadText(`flightlog-${day}.csv`, csv, "text/csv;charset=utf-8");
+                }}
+                className="ml-auto px-2 py-0.5 rounded text-[11px] font-normal cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                style={{ border: "1px solid var(--color-border)", background: "var(--color-bg-primary)", color: "var(--color-text-primary)" }}
+                title="今日のフライトログを CSV ファイル(Excel で開けます)で保存します。日付が変わると新しい日のログに切り替わるので、運用の終わりに保存してください"
+              >
+                ダウンロード（CSV）
+              </button>
             </div>
             <div
               ref={logTableRef}
@@ -2180,7 +2261,10 @@ export default function FlightMap() {
                     <th className="text-left px-1 py-1 font-semibold whitespace-nowrap text-xs" style={{ color: "var(--color-text-primary)", borderBottom: "1px solid var(--color-border)", borderRight: "1px solid var(--color-border)" }}>離陸</th>
                     <th className="text-left px-1 py-1 font-semibold whitespace-nowrap text-xs" style={{ color: "var(--color-text-primary)", borderBottom: "1px solid var(--color-border)", borderRight: "1px solid var(--color-border)" }}>着陸</th>
                     <th className="text-left px-1 py-1 font-semibold whitespace-nowrap text-xs" style={{ color: "var(--color-text-primary)", borderBottom: "1px solid var(--color-border)", borderRight: "1px solid var(--color-border)" }}>飛行時間</th>
-                    <th className="text-left px-1 py-1 font-semibold whitespace-nowrap text-xs" style={{ color: "var(--color-text-primary)", borderBottom: "1px solid var(--color-border)", borderRight: "1px solid var(--color-border)" }}>離脱高度</th>
+                    <th className="text-left px-1 py-1 font-semibold whitespace-nowrap text-xs" style={{ color: "var(--color-text-primary)", borderBottom: "1px solid var(--color-border)", borderRight: "1px solid var(--color-border)" }}
+                      title={units.airfield.releaseAltRef === "msl" ? "海抜（滑空場からの高さ＋滑空場の標高）" : "滑空場からの高さ"}>
+                      離脱高度<span className="font-normal text-[10px] ml-0.5" style={{ color: "var(--color-text-secondary)" }}>（{releaseAltRefLabel(units.airfield)}）</span>
+                    </th>
                     <th className="text-left px-1 py-1 font-semibold whitespace-nowrap text-xs" style={{ color: "var(--color-text-primary)", borderBottom: "1px solid var(--color-border)", borderRight: "1px solid var(--color-border)" }}>離脱距離</th>
                     <th className="px-0.5 py-1 text-xs" style={{ borderBottom: "1px solid var(--color-border)" }} />
                   </tr>
@@ -2263,6 +2347,7 @@ export default function FlightMap() {
                                 releaseAlt={entry.releaseAlt}
                                 inferred={entry.releaseInferred === true}
                                 altUnit={units.altitude}
+                                airfield={units.airfield}
                                 onChange={(newAlt) => {
                                   const updated = [...flightLog];
                                   updated[i] = { ...updated[i], releaseAlt: newAlt, releaseInferred: false };
@@ -2330,6 +2415,23 @@ export default function FlightMap() {
             background: "var(--color-bg-secondary)",
           }}
         >
+          {/* 滑空場の座標の確認(今日の離陸の大半が設定の滑空場から離れている) */}
+          {fieldCheck?.suspect && (
+            <div
+              className="px-3 py-2 text-[12px] leading-snug"
+              style={{ background: "var(--color-warning-dim, rgba(245,158,11,0.15))", color: "var(--color-text-primary)", borderBottom: "1px solid var(--color-border)" }}
+            >
+              <div className="font-semibold mb-0.5" style={{ color: "var(--color-warning)" }}>滑空場の座標を確かめてください</div>
+              今日の離陸 {fieldCheck.takeoffs} 回のうち {fieldCheck.far} 回が、設定の滑空場から
+              約 {formatFieldDistance(fieldCheck.medianDistM ?? 0, units.distance)} 離れた所でした。
+              パス不足の警告・離脱距離はこの座標を基準にしているため、正しく出ません。
+              {fieldCheck.center && (
+                <> 離陸した場所はおよそ 緯度 {fieldCheck.center[0].toFixed(4)}・経度 {fieldCheck.center[1].toFixed(4)} です。</>
+              )}
+              <a href="/settings" className="underline ml-1" style={{ color: "var(--color-accent)" }}>設定 → 滑空場設定</a>
+            </div>
+          )}
+
           {/* Danger section (通信途絶 / パス不足) */}
           {dangerList.length > 0 && (
             <div style={{ borderBottom: "1px solid var(--color-border)" }}>
@@ -2695,16 +2797,22 @@ function ReleaseAltInput({
   releaseAlt,
   inferred,
   altUnit,
+  airfield,
   onChange,
 }: {
+  /** 記録の値(滑空場からの高さ m) */
   releaseAlt: number | null;
   /** 曳航機から写した値。自分で測れた値と見分けが付くようにする */
   inferred?: boolean;
   altUnit: "m" | "ft";
+  /** 表示の基準(滑空場からの高さ/海抜)と標高 */
+  airfield: AirfieldConfig;
+  /** 記録の値(滑空場からの高さ m)で返す */
   onChange: (alt: number | null) => void;
 }) {
-  const displayVal = releaseAlt != null
-    ? (altUnit === "ft" ? Math.round(releaseAlt * 3.28084).toString() : releaseAlt.toString())
+  const shown = releaseAlt != null ? releaseAltForDisplay(releaseAlt, airfield) : null;
+  const displayVal = shown != null
+    ? (altUnit === "ft" ? Math.round(shown * 3.28084).toString() : Math.round(shown).toString())
     : "";
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(displayVal);
@@ -2727,7 +2835,9 @@ function ReleaseAltInput({
           } else {
             const num = parseInt(draft, 10);
             if (!isNaN(num)) {
-              onChange(altUnit === "ft" ? num / 3.28084 : num);
+              // 打ち直していなければ記録を変えない(丸めた値で上書きしない)
+              if (draft === displayVal) return;
+              onChange(releaseAltFromDisplay(altUnit === "ft" ? num / 3.28084 : num, airfield));
             }
           }
         }}

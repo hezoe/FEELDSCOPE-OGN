@@ -239,7 +239,13 @@ function ManualContent() {
         <Section id="map-path-warning" heading="パス判定（安全滑空比による警告）">
           <p className="text-sm" style={{ color: "var(--color-text-secondary)" }}>
             各機体の現在地から滑空場までの距離 ÷（現在高度 − 滑空場標高）で滑空比を計算し、設定値（デフォルト15:1）を超えると赤点滅で警告します。
-            数字が大きいほど効率の良い滑空が必要なことを意味します。
+            数字が大きいほど効率の良い滑空が必要なことを意味します。上空で受信が10秒以上途切れた機体も「途絶」として警告に出ます。
+          </p>
+          <p className="text-sm mt-2" style={{ color: "var(--color-text-secondary)" }}>
+            基準は設定の<strong>滑空場の座標と標高</strong>です。ここに受信機の置き場所など滑空場と違う場所を入れると、上空の機体がほとんど警告になります
+            （2026-12-12 長野: 約11km離れた場所が入っていて、上空の位置の94%で警告になる計算でした）。
+            v1.4.53 から、今日の離陸の大半が設定の滑空場から 3km 以上離れた所だったときは、右の一覧の上に<strong>「滑空場の座標を確かめてください」</strong>と、
+            離陸した場所のおよその緯度・経度を出します。座標を直すとすぐに消えます。
           </p>
         </Section>
         <Section id="map-flight-log" heading="フライトログテーブル（マップ下部）">
@@ -251,8 +257,9 @@ function ManualContent() {
             <li><strong>着陸</strong> — 着陸時刻 HH:MM（飛行中は「飛行中」と表示）。<strong>空欄</strong>は「着陸したが時刻が分からない」場合で、そのまま手で入力できます。橙の時刻に<strong>「推定」</strong>と付いているのは、本体の停止（電源断・再起動）や受信の途切れのあいだに降りていて、着陸の瞬間を見ていない場合です。地上で見つかった時刻（＝この時刻までに着陸した）か、受信が切れる直前に滑空場の近くの低空で見た時刻が入ります。分かれば手で直してください（直すと「推定」は消えます）。上空で受信が<strong>5分以上途切れている</strong>機体は「飛行中」の代わりに<strong>「信号途絶」</strong>（橙）と表示します（着陸したとは限らないので時刻は入れません。受信が戻れば「飛行中」に戻ります）。なお、上昇したまま途切れた機体は低空でも着陸と推定しません。誤って「推定」が付いても、すぐ後にその機体を上空でまた見つけたときは着陸を取り消して同じ便の続きとして追います</li>
             <li>表は新しい飛行に追従して末尾を表示します。上へ遡っている間は追従を止めるので、過去の記録をゆっくり確認できます</li>
             <li><strong>飛行時間</strong> — 自動計算 HH+MM 形式</li>
-            <li><strong>離脱高度</strong> — 曳航離脱時の高度（手動編集可）。<strong>※</strong>が付いた値は<strong>曳航の相手の離脱高度・距離を写したもの</strong>です（曳航のグライダーは原則、曳航機の値を写します。曳航機の離脱が受信の途切れで見えなかったときは、反対にグライダーの値を曳航機へ写します。手で直すと※は消えます）</li>
+            <li><strong>離脱高度</strong> — 曳航離脱時の高度（手動編集可）。見出しの括弧が基準です。設定「滑空場設定 → 離脱高度の表示」で<strong>滑空場からの高さ（QFE）</strong>か<strong>海抜（QNH）</strong>を選べます（海抜は滑空場からの高さ＋滑空場の標高。手で入れるときも見出しの基準で入れます）。<strong>※</strong>が付いた値は<strong>曳航の相手の離脱高度・距離を写したもの</strong>です（曳航のグライダーは原則、曳航機の値を写します。曳航機の離脱が受信の途切れで見えなかったときは、反対にグライダーの値を曳航機へ写します。手で直すと※は消えます）</li>
             <li><strong>離脱距離</strong> — 離脱時の滑空場からの距離</li>
+            <li><strong>ダウンロード（CSV）</strong> — 表の見出しの右のボタン。今日のフライトログを CSV ファイル（<code>flightlog-日付.csv</code>）で保存します。Excel でそのまま開けます。項目は日付・番号・登録番号・コンテストナンバー・離陸・着陸・飛行時間・離脱高度・離脱距離・備考（※の値・推定の着陸・飛行中など）で、高さと距離は画面と同じ単位と基準です。ログは毎朝 5:00 に新しい日に切り替わるので、<strong>運用の終わりに保存</strong>してください</li>
             <li><strong>🗑 削除ボタン</strong> — その行を削除（確認ダイアログあり）。編集と 1 行ずつの削除はログイン不要。4 行以上をまとめて消す変更と全消去は管理者のログインが必要（消える前の一覧は受信機の一時領域に控えられます）</li>
             <li><strong>テーブル高さ</strong> — マップとの境界をドラッグで変更可能（ブラウザ保存）</li>
           </ul>
@@ -400,8 +407,13 @@ function ManualContent() {
             <li><strong>滑空場名</strong>（ブラウザ + サーバ） — マップ中心位置のラベル、ナビゲーションバーに表示</li>
             <li><strong>緯度（°）</strong>（ブラウザ + サーバ） — 十進法。マップ初期表示・パス判定の基準</li>
             <li><strong>経度（°）</strong>（ブラウザ + サーバ） — 十進法</li>
-            <li><strong>標高（m）</strong>（ブラウザ + サーバ） — パス判定で使用する基準高度</li>
+            <li><strong>標高（m）</strong>（ブラウザ + サーバ） — パス判定で使用する基準高度。離着陸の検知や地上の判定にも使うので、実際の滑空場の標高を入れてください</li>
+            <li><strong>離脱高度の表示</strong>（サーバ） — フライトログと CSV の離脱高度の基準。<strong>滑空場からの高さ（QFE・既定）</strong>か<strong>海抜（QNH）</strong>。記録そのものは変わらず、表示だけが変わります。滑空比の警告や離着陸の検知は、どちらでも滑空場からの高さで判定します。FLARM の高度は GPS 高度なので、気圧高度計とは数十 m ずれることがあります</li>
           </ul>
+          <p className="text-sm mt-2" style={{ color: "var(--color-text-secondary)" }}>
+            緯度・経度には<strong>受信機やアンテナを置いた場所ではなく、滑空場（滑走路）の位置</strong>を入れてください。パス不足の警告・離脱距離・着陸の推定はこの座標が基準です。
+            同じ滑空場で受信機を何台か使うとき（格納庫とピストなど）は、<strong>どの受信機にも同じ滑空場の座標</strong>を入れます。受信機そのものの位置は「OGN設定」の座標で、こちらとは別です。
+          </p>
         </Section>
 
         <Section id="settings-source" heading="3-2. データソース切替">
@@ -808,11 +820,48 @@ const ICON_TABLE: { svg: string; label: string; desc: string }[] = [
 function ReleaseNotesContent() {
   return (
     <>
-      {/* v1.4.49 */}
+      {/* v1.4.53 */}
       <div className="flex items-center gap-3 mb-2">
+        <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.53</span>
+        <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-15</span>
+        <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: "var(--color-accent-light)", color: "var(--color-accent)" }}>最新</span>
+      </div>
+      <p className="text-xs mb-3" style={{ color: "var(--color-text-secondary)" }}>
+        長野でのピスト運用（2026-12-12）でいただいたご要望と、見つかった問題への対応です。
+      </p>
+
+      <Card title="NEW: フライトログを CSV で保存">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>フライトログの見出しの右に<strong>「ダウンロード（CSV）」</strong>ボタンを付けました。今日のログを Excel でそのまま開ける CSV ファイルで保存します。</li>
+          <li>ログは毎朝 5:00 に新しい日に切り替わるので、保存できるのはその日の分です。運用の終わりに保存してください。</li>
+        </ul>
+      </Card>
+
+      <Card title="NEW: 離脱高度を海抜（QNH）でも表示">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>設定「滑空場設定」に<strong>「離脱高度の表示」</strong>を足しました。<strong>滑空場からの高さ（QFE・これまでどおり）</strong>と<strong>海抜（QNH）</strong>から選べます。標高の高い滑空場で QNH 運用をしているときは海抜を選んでください。</li>
+          <li>フライトログの見出しに基準（滑空場から／海抜）を出します。CSV も同じ基準です。滑空比の警告や離着陸の検知は変わりません。</li>
+        </ul>
+      </Card>
+
+      <Card title="NEW: 滑空場の座標が違いそうなときにお知らせ">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>設定の滑空場の座標に受信機の置き場所など別の場所が入っていると、上空の機体がほとんど「パス不足」の警告になり、離脱距離も大きく出ます（長野の実測で約11km離れていました）。</li>
+          <li>今日の離陸の大半が設定の滑空場から 3km 以上離れた所だったときは、右の一覧の上に<strong>「滑空場の座標を確かめてください」</strong>と、離陸した場所のおよその緯度・経度を出します。座標を直すとすぐに消えます。</li>
+          <li>設定画面とマニュアルに「滑空場の座標は滑走路の位置。同じ滑空場の受信機にはどれも同じ座標を入れる」と書き足しました。</li>
+        </ul>
+      </Card>
+
+      <Card title="SEC: 滑空場設定の保存で値を確かめる">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>滑空場設定を保存するとき、名前の長さ・緯度経度と標高の範囲・種類を確かめ、おかしな値は保存しないようにしました（これまでは送られた値をそのまま書いていました。保存には従来どおり管理者のログインが必要です）。</li>
+        </ul>
+      </Card>
+
+      {/* v1.4.49 */}
+      <div className="flex items-center gap-3 mb-2 mt-6">
         <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.49</span>
         <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-11-21</span>
-        <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: "var(--color-accent-light)", color: "var(--color-accent)" }}>最新</span>
       </div>
       <p className="text-xs mb-3" style={{ color: "var(--color-text-secondary)" }}>
         離陸直後に受信が途切れると、1つの便が「着陸(推定)」と2つめの離陸に割れることがありました(関宿 2026-11-21 の実測)。割れないようにしました。

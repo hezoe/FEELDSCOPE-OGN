@@ -21,6 +21,12 @@ const AIRCRAFT_DB_PATH =
   process.env.FEELDSCOPE_AIRCRAFT_DB || `${FEELDSCOPE_DIR}/aircraft-db.json`;
 const MQTT_URL = process.env.FEELDSCOPE_MQTT_URL || "mqtt://localhost:1883";
 const CONFIG_REFRESH_MS = 30_000;
+/** 離陸地点が設定の滑空場からこれより遠ければ「滑空場の座標が違うかもしれない」と数える */
+const FIELD_FAR_M = 3000;
+/** その数がこれ以上(かつ離陸の半分を超える)なら画面に注意を出す */
+const FIELD_CHECK_MIN_FAR = 2;
+/** 控える離陸地点の数(古いものから捨てる) */
+const TAKEOFF_POINTS_KEEP = 50;
 
 // ── 閾値 ──────────────────────────────────────────────────────────────────
 const TAKEOFF_SPEED_MS = 30 / 3.6;    // 30 km/h を超えたら滑走開始
@@ -416,6 +422,13 @@ interface TrackerState {
   trackOpen: Set<string>;
   /** 地上にいる間の直近の位置。離陸したとき、滑走の始まりから航跡を作るのに使う */
   groundTracks: Map<string, TrackPoint[]>;
+  /**
+   * 今日の離陸地点(滑走の始まり) [lat, lon]。設定の滑空場の座標が実際の滑空場と
+   * ずれていないかを確かめるのに使う(2026-12-12 長野: 受信機を置く予定地の座標を
+   * 滑空場に入れていて、上空の機体がほぼすべて「パス不足」の警告になった)。
+   * 距離は読み出すときに今の設定で測るので、座標を直せばすぐに注意が消える。
+   */
+  takeoffPoints: [number, number][];
 }
 
 /** 航跡の1点 [timeMs, lat, lon, climbMs] */
@@ -438,12 +451,14 @@ function S(): TrackerState {
       tracks: new Map(),
       trackOpen: new Set(),
       groundTracks: new Map(),
+      takeoffPoints: [],
     };
     g[STATE_KEY] = s;
   }
   // 開発中のホットリロードで古い形の状態が残っていても動くように
   s.trackOpen ??= new Set();
   s.groundTracks ??= new Map();
+  s.takeoffPoints ??= [];
   return s;
 }
 
@@ -485,6 +500,7 @@ function checkDailyReset(): void {
     s.tracks.clear();
     s.trackOpen.clear();
     s.groundTracks.clear();
+    s.takeoffPoints = [];
     s.lastResetDay = day;
   }
 }
@@ -651,6 +667,8 @@ function reopenFalseLanding(
 function openFlight(
   deviceId: string, registration: string, tr: TrackingState,
   takeoffMs: number, takeoffAgl: number, agl: number,
+  /** 滑走を始めた位置。地上から離陸を見届けたときだけ渡す(滑空場の座標の照合に使う) */
+  rollPt?: [number, number],
 ): void {
   const s = S();
   // 直前の便の「推定」着陸が誤り(離陸直後の途絶)で、これが同じ飛行の続きなら、
@@ -670,6 +688,7 @@ function openFlight(
   } else {
     s.flights = [...s.flights, entry];
     console.log(`[flight-tracker] takeoff ${deviceId} ${entry.takeoffTime}`);
+    if (rollPt) noteTakeoffPoint(rollPt);
   }
   // 同じ機体が離陸した以上、前の飛行はもう終わっている
   closeOpenFlights(deviceId, "", entry.id);
@@ -694,6 +713,56 @@ function openFlight(
   tr.airHist = [];
   tr.towUnseen = null;
   clearPair(tr);
+}
+
+/**
+ * 離陸地点(滑走を始めた位置)を控える。受信の途切れているあいだに離陸した機体は
+ * 滑走を見ていないので控えない(上空で見つかった位置は滑空場から離れていることがあるため)。
+ */
+function noteTakeoffPoint(pt: [number, number]): void {
+  const s = S();
+  if (!Number.isFinite(pt[0]) || !Number.isFinite(pt[1])) return;
+  s.takeoffPoints.push(pt);
+  if (s.takeoffPoints.length > TAKEOFF_POINTS_KEEP) s.takeoffPoints.shift();
+}
+
+/**
+ * 設定の滑空場と、今日の離陸地点の距離の照合。離陸の大半が FIELD_FAR_M より遠ければ
+ * 「滑空場の座標が違うのでは」と画面に出す(パス不足の警告・離脱距離・着陸の推定が
+ * すべて滑空場の座標を基準にしているため)。
+ */
+export interface FieldCheck {
+  /** 照合した離陸の数(地上の位置が分かったものだけ) */
+  takeoffs: number;
+  /** そのうち FIELD_FAR_M より遠かった数 */
+  far: number;
+  /** 遠かった離陸地点の距離の中央値(m)。far が 0 なら null */
+  medianDistM: number | null;
+  /** 遠かった離陸地点の平均の位置(座標を直すときの目安)。far が 0 なら null */
+  center: [number, number] | null;
+  /** 注意を出すかどうか */
+  suspect: boolean;
+}
+
+export function getFieldCheck(): FieldCheck {
+  const s = S();
+  checkDailyReset();
+  const a = s.airfield;
+  const far = s.takeoffPoints
+    .map(([lat, lon]) => ({ lat, lon, d: haversineM(a.latitude, a.longitude, lat, lon) }))
+    .filter((x) => x.d > FIELD_FAR_M);
+  const ds = far.map((x) => x.d).sort((x, y) => x - y);
+  const n = s.takeoffPoints.length;
+  return {
+    takeoffs: n,
+    far: far.length,
+    medianDistM: ds.length ? Math.round(ds[Math.floor(ds.length / 2)]) : null,
+    center: far.length
+      ? [far.reduce((t, x) => t + x.lat, 0) / far.length, far.reduce((t, x) => t + x.lon, 0) / far.length]
+      : null,
+    // 2 回以上、かつ離陸の半分を超えて遠い(外来機が別の場所から上がった 1 回では出さない)
+    suspect: far.length >= FIELD_CHECK_MIN_FAR && far.length * 2 > n,
+  };
 }
 
 /**
@@ -1380,7 +1449,7 @@ export function handlePosition(deviceId: string, pos: AircraftPosition): void {
       (rxState === null || tr.rxAirborneSeen) &&
       haversineM(tr.rollingLat, tr.rollingLon, pos.latitude, pos.longitude) >= TAKEOFF_CONFIRM_DIST_M
     ) {
-      openFlight(deviceId, registration, tr, tr.rollingSinceMs, tr.rollingAgl, agl);
+      openFlight(deviceId, registration, tr, tr.rollingSinceMs, tr.rollingAgl, agl, [tr.rollingLat, tr.rollingLon]);
     }
     return;
   }
