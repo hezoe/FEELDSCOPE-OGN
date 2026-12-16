@@ -845,11 +845,23 @@ const ICON_TABLE: { svg: string; label: string; desc: string }[] = [
 function ReleaseNotesContent() {
   return (
     <>
-      {/* v1.4.54 */}
+      {/* v1.4.55 */}
       <div className="flex items-center gap-3 mb-2">
-        <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.54</span>
+        <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.55</span>
         <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-16</span>
         <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: "var(--color-accent-light)", color: "var(--color-accent)" }}>最新</span>
+      </div>
+
+      <Card title="SEC: 部品のセキュリティ更新">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>部品の semver を修正版（7.8.6 / 6.3.2）に更新しました（CVE-2026-137201）。画像処理の部品と開発ツールの中で使われるだけで、外から届く値を解析する使い方ではないため実害はありませんが、修正版にそろえました。画面と動作は変わりません。</li>
+        </ul>
+      </Card>
+
+      {/* v1.4.54 */}
+      <div className="flex items-center gap-3 mb-2 mt-6">
+        <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.54</span>
+        <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-16</span>
       </div>
 
       <Card title="NEW: スマホ用の画面">
