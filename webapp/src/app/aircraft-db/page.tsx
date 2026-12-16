@@ -207,13 +207,13 @@ export default function AircraftDbPage() {
   };
 
   return (
-      <div className="flex-1 overflow-auto p-4" style={{ background: "var(--color-bg-primary)", color: "var(--color-text-primary)" }}>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-bold inline-flex items-center">
+      <div className="flex-1 overflow-auto p-2 md:p-4" style={{ background: "var(--color-bg-primary)", color: "var(--color-text-primary)" }}>
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+          <h2 className="text-lg font-bold inline-flex items-center whitespace-nowrap">
             機体情報データベース
             <HelpHint sectionId="manual-aircraft-db" />
           </h2>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             {overlayEnabled && <span className="text-xs" style={{ color: "var(--color-warning)" }}>固定化中 — 変更は再起動時にリセット</span>}
             <button
               onClick={fetchOnline}
@@ -230,7 +230,7 @@ export default function AircraftDbPage() {
                 cursor: fetching ? "wait" : canMutate ? "pointer" : "not-allowed",
               }}
             >
-              {fetching ? "取得中..." : "オンライン取得"}
+              <span className="whitespace-nowrap">{fetching ? "取得中..." : "オンライン取得"}</span>
             </button>
             <button
               onClick={startAdd}
@@ -239,7 +239,7 @@ export default function AircraftDbPage() {
               className="px-3 py-1 text-sm rounded font-semibold"
               style={{ background: "var(--color-accent)", color: "#fff", opacity: addingNew || !canMutate ? 0.5 : 1, cursor: canMutate ? "pointer" : "not-allowed" }}
             >
-              + 追加
+              <span className="whitespace-nowrap">+ 追加</span>
             </button>
             <HelpHint sectionId="aircraft-db-ops" title="操作の説明を表示" />
           </div>

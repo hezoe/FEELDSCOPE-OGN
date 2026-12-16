@@ -23,6 +23,7 @@ import type {
 } from "@/lib/types";
 import { AIRCRAFT_TYPE_OPTIONS } from "@/lib/types";
 import HelpHint from "@/components/HelpHint";
+import { useMobileLayout } from "@/lib/useIsMobile";
 import { lookupByDeviceId, hexAddress } from "@/lib/aircraft-id";
 // 飛行記録の検知と保持はサーバ側 (src/lib/flight-tracker.ts)。ここは表示と手動編集のみ。
 import type { FieldCheck, FlightLogEntry, FlightPhase, LaunchKind } from "@/lib/flight-tracker";
@@ -906,6 +907,49 @@ export default function FlightMap() {
   // Resizable panels
   const [sidebarWidth, setSidebarWidth] = useState(280);
   const [logHeight, setLogHeight] = useState(160);
+
+  // スマホ縦: 地図の下に「機体一覧」か「フライトログ」を出す。大きさは 0=閉じる・1=標準・2=大きく
+  // スマホ横: 地図の右に同じ切替を出す(大きさの切替はなし)
+  const mLayout = useMobileLayout();
+  const isMobile = mLayout !== "pc";
+  const isLand = mLayout === "landscape";
+  // この部品はブラウザだけで描く(ssr:false)ので、前回の選択を最初から読んでよい
+  const [mPanel, setMPanel] = useState<"list" | "log">(() => {
+    try { return localStorage.getItem("ogn-m-panel") === "log" ? "log" : "list"; } catch { return "list"; }
+  });
+  const [mSize, setMSize] = useState<0 | 1 | 2>(() => {
+    try {
+      const z = localStorage.getItem("ogn-m-size");
+      return z === "0" || z === "2" ? (Number(z) as 0 | 2) : 1;
+    } catch { return 1; }
+  });
+  const chooseMPanel = (p: "list" | "log") => {
+    setMPanel(p);
+    try { localStorage.setItem("ogn-m-panel", p); } catch { /* ignore */ }
+    if (mSize === 0) changeMSize(1);
+  };
+  const changeMSize = (z: 0 | 1 | 2) => {
+    setMSize(z);
+    try { localStorage.setItem("ogn-m-size", String(z)); } catch { /* ignore */ }
+  };
+  const mPanelHeight = mSize === 2 ? "56vh" : "34vh";
+  const mPanelHidden = (p: "list" | "log") => isMobile && (mPanel !== p || (!isLand && mSize === 0));
+  // スマホの並び(格子): 縦=地図/切替の帯/一覧 の3段、横=左に地図・右に切替の帯と一覧
+  const mGrid: React.CSSProperties | undefined = !isMobile ? undefined : isLand
+    ? { display: "grid", gridTemplateColumns: "minmax(0, 1fr) min(46%, 340px)", gridTemplateRows: "auto minmax(0, 1fr)" }
+    : { display: "grid", gridTemplateColumns: "minmax(0, 1fr)", gridTemplateRows: mSize === 0 ? "minmax(0, 1fr) auto" : `minmax(0, 1fr) auto ${mPanelHeight}` };
+  const mPanelPlace: React.CSSProperties = isLand
+    ? { gridColumn: 2, gridRow: 2, minHeight: 0, borderLeft: "1px solid var(--color-border)" }
+    : { gridColumn: 1, gridRow: 3, minHeight: 0 };
+
+  // 地図の枠の大きさが変わったら(スマホの一覧の開閉・画面の向き・ヘッダーの段数など)Leaflet に描き直させる
+  useEffect(() => {
+    const el = mapContainerRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => mapRef.current?.invalidateSize());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mapReady]);
 
   /**
    * 地上で受信が途絶えた機体を地図から下ろす。
@@ -2031,11 +2075,11 @@ export default function FlightMap() {
 
   return (
     <>
-      <div className="flex flex-1 min-h-0 rounded-md overflow-hidden" style={{ border: "1px solid var(--color-border)" }}>
-        {/* Left column: Map + Flight Log */}
-        <div className="flex-1 flex flex-col min-h-0 min-w-0">
+      <div className={`${isMobile ? "" : "flex"} flex-1 min-h-0 rounded-md overflow-hidden`} style={{ border: "1px solid var(--color-border)", ...mGrid }}>
+        {/* Left column: Map + Flight Log(スマホでは枠を外し、地図→切替の帯→一覧/ログ の縦並びにする) */}
+        <div className={isMobile ? "contents" : "flex-1 flex flex-col min-h-0 min-w-0"}>
           {/* Map */}
-          <div className="flex-1 relative min-h-0">
+          <div className="flex-1 relative min-h-0" style={!isMobile ? undefined : isLand ? { gridColumn: 1, gridRow: "1 / span 2", minHeight: 0 } : { gridColumn: 1, gridRow: 1, minHeight: 140 }}>
             <div ref={mapContainerRef} className="w-full h-full" />
             <div className="absolute top-2.5 right-2.5 z-[1000] flex flex-col gap-1 items-end">
               <div className="flex items-center gap-1">
@@ -2140,10 +2184,12 @@ export default function FlightMap() {
               <div
                 className="absolute z-[1000] rounded-md p-3"
                 style={{
-                  top: 84,
-                  right: 10,
-                  width: 236,
-                  maxHeight: "calc(100% - 100px)",
+                  // スマホは地図が小さいので左上に寄せ、右上の HOME ボタンと重ならない幅にする
+                  top: isMobile ? 8 : 84,
+                  right: isMobile ? undefined : 10,
+                  left: isMobile ? 8 : undefined,
+                  width: isMobile ? "min(236px, calc(100% - 96px))" : 236,
+                  maxHeight: isMobile ? "calc(100% - 16px)" : "calc(100% - 100px)",
                   overflowY: "auto",
                   background: "var(--color-bg-secondary)",
                   border: "1px solid var(--color-border)",
@@ -2201,7 +2247,73 @@ export default function FlightMap() {
             })()}
           </div>
 
+          {/* スマホ: 地図の下の切替の帯(機体一覧 / フライトログ / 大きさ) */}
+          {isMobile && (
+            <div
+              className="shrink-0 flex items-stretch"
+              style={{
+                ...(isLand ? { gridColumn: 2, gridRow: 1, borderLeft: "1px solid var(--color-border)" } : { gridColumn: 1, gridRow: 2, borderTop: "1px solid var(--color-border)" }),
+                height: 36, background: "var(--color-bg-tertiary)",
+                borderBottom: !isLand && mSize === 0 ? undefined : "1px solid var(--color-border)",
+              }}
+            >
+              {([
+                ["list", "機体一覧", airborne.length + ground.length],
+                ["log", "フライトログ", flightLog.length],
+              ] as const).map(([key, label, n]) => {
+                const on = mPanel === key && (isLand || mSize > 0);
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => chooseMPanel(key)}
+                    className="flex-1 flex items-center justify-center gap-1 text-[13px] whitespace-nowrap"
+                    style={{
+                      background: on ? "var(--color-bg-secondary)" : "transparent",
+                      color: on ? "var(--color-accent)" : "var(--color-text-primary)",
+                      fontWeight: on ? 600 : 400,
+                      borderBottom: on ? "2px solid var(--color-accent)" : "2px solid transparent",
+                    }}
+                  >
+                    {label}
+                    <span className="text-[11px] font-normal" style={{ color: "var(--color-text-secondary)" }}>({n})</span>
+                    {key === "list" && dangerList.length > 0 && (
+                      <span className="text-[11px] font-bold px-1.5 rounded danger-blink" style={{ color: COLOR_DANGER }}>
+                        警告 {dangerList.length}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+              {!isLand && (<>
+              <button
+                type="button"
+                onClick={() => changeMSize(mSize === 2 ? 2 : ((mSize + 1) as 1 | 2))}
+                disabled={mSize === 2}
+                className="shrink-0 text-[13px] disabled:opacity-30"
+                style={{ width: 40, borderLeft: "1px solid var(--color-border)", color: "var(--color-text-primary)" }}
+                title="下の一覧を大きくする"
+                aria-label="下の一覧を大きくする"
+              >
+                ▲
+              </button>
+              <button
+                type="button"
+                onClick={() => changeMSize(mSize === 0 ? 0 : ((mSize - 1) as 0 | 1))}
+                disabled={mSize === 0}
+                className="shrink-0 text-[13px] disabled:opacity-30"
+                style={{ width: 40, borderLeft: "1px solid var(--color-border)", color: "var(--color-text-primary)" }}
+                title="下の一覧を小さくする(閉じると地図が広くなります)"
+                aria-label="下の一覧を小さくする"
+              >
+                ▼
+              </button>
+              </>)}
+            </div>
+          )}
+
           {/* Resize handle: Map ↔ Flight Log */}
+          {!isMobile && (
           <div
             onMouseDown={startDragLog}
             className="shrink-0 flex items-center justify-center"
@@ -2213,13 +2325,15 @@ export default function FlightMap() {
           >
             <div style={{ width: 32, height: 2, borderRadius: 1, background: "var(--color-text-secondary)", opacity: 0.4 }} />
           </div>
+          )}
 
           {/* Flight Log Table */}
           <div
             className="shrink-0 flex flex-col"
             style={{
-              height: logHeight,
+              height: isMobile ? undefined : logHeight,
               background: "var(--color-bg-secondary)",
+              ...(isMobile ? { ...mPanelPlace, display: mPanelHidden("log") ? "none" : "flex" } : {}),
             }}
           >
             <div
@@ -2251,7 +2365,7 @@ export default function FlightMap() {
             <div
               ref={logTableRef}
               onScroll={onLogScroll}
-              className="overflow-y-auto flex-1"
+              className="overflow-y-auto overflow-x-auto flex-1"
             >
               <table className="text-xs w-full table-striped" style={{ tableLayout: "auto", borderCollapse: "collapse" }}>
                 <thead>
@@ -2395,6 +2509,7 @@ export default function FlightMap() {
         </div>
 
         {/* Resize handle: Map ↔ Sidebar */}
+        {!isMobile && (
         <div
           onMouseDown={startDragSidebar}
           className="shrink-0 flex items-center justify-center"
@@ -2406,13 +2521,15 @@ export default function FlightMap() {
         >
           <div style={{ height: 32, width: 2, borderRadius: 1, background: "var(--color-text-secondary)", opacity: 0.4 }} />
         </div>
+        )}
 
-        {/* Status view sidebar */}
+        {/* Status view sidebar(スマホでは地図の下に「機体一覧」として出す) */}
         <div
           className="shrink-0 flex flex-col overflow-y-auto"
           style={{
-            width: sidebarWidth,
+            width: isMobile ? "auto" : sidebarWidth,
             background: "var(--color-bg-secondary)",
+            ...(isMobile ? { ...mPanelPlace, display: mPanelHidden("list") ? "none" : "flex" } : {}),
           }}
         >
           {/* 滑空場の座標の確認(今日の離陸の大半が設定の滑空場から離れている) */}
@@ -2651,7 +2768,7 @@ export default function FlightMap() {
 
       {/* Bottom status bar */}
       <div
-        className="flex items-center gap-4 px-3 shrink-0 text-xs rounded-md"
+        className="flex items-center gap-4 px-3 shrink-0 text-xs rounded-md overflow-hidden whitespace-nowrap"
         style={{
           height: 26,
           background: "var(--color-bg-tertiary)",

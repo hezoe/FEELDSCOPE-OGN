@@ -3,6 +3,7 @@ import { readFile } from "fs/promises";
 import { isSafeServiceName, run, runQuiet, runQuietStdout, runShell } from "@/lib/run";
 import { readBootHistory } from "@/lib/boot-history";
 import { getAuthContext, isAuthorizedToMutate } from "@/lib/auth";
+import { getNetworkInfo } from "@/lib/net-info";
 
 const RTLSDR_OGN_CONF_PATHS = ["/home/pi/rtlsdr-ogn.conf", "/boot/rtlsdr-ogn.conf"];
 
@@ -217,6 +218,7 @@ export async function GET(request: Request) {
     services,
     flightLogStats,
     bootHistory,
+    network,
   ] = await Promise.all([
     getSystemSummary(),
     getOgnReceiverStatus(),
@@ -233,6 +235,8 @@ export async function GET(request: Request) {
     ]),
     getFlightLogStats(),
     readBootHistory(),
+    // LAN・VPN のアドレスなど内部ネットワークの情報は認証時のみ(R-085 と同じ)
+    getNetworkInfo(authed).catch(() => null),
   ]);
 
   // サービス状態と retained を整合させる:
@@ -264,5 +268,6 @@ export async function GET(request: Request) {
     services,
     flight_log: flightLogStats,
     boot_history: bootHistory,
+    network,
   });
 }

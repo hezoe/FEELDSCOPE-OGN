@@ -60,8 +60,9 @@ function HelpPageInner() {
           borderBottom: "1px solid var(--color-border)",
         }}
       >
+        {/* スマホでは「ヘルプ」の見出しを省き、4つのタブを横いっぱいに等分する */}
         <div
-          className="flex items-center h-full shrink-0"
+          className="hidden md:flex items-center h-full shrink-0"
           style={{ paddingLeft: "1em", paddingRight: "1em", borderRight: "1px solid var(--color-border)" }}
         >
           <span className="text-sm font-semibold" style={{ color: "var(--color-text-primary)" }}>ヘルプ</span>
@@ -71,10 +72,8 @@ function HelpPageInner() {
           <button
             key={t.key}
             onClick={() => switchTab(t.key)}
-            className="flex items-center h-full text-sm transition-colors"
+            className="flex flex-1 md:flex-none justify-center items-center h-full text-[13px] md:text-sm whitespace-nowrap min-w-0 px-1 md:px-[1em] transition-colors"
             style={{
-              paddingLeft: "1em",
-              paddingRight: "1em",
               borderRight: "1px solid var(--color-border)",
               borderBottom: tab === t.key ? "2px solid var(--color-accent)" : "2px solid transparent",
               color: tab === t.key ? "var(--color-accent)" : "var(--color-text-primary)",
@@ -87,7 +86,7 @@ function HelpPageInner() {
         ))}
       </div>
 
-      <div ref={bodyRef} className="flex-1 overflow-y-auto p-5">
+      <div ref={bodyRef} className="flex-1 overflow-y-auto p-2 md:p-5">
         <div className="max-w-2xl mx-auto space-y-4">
           {tab === "manual" && <ManualContent />}
           {tab === "release-notes" && <ReleaseNotesContent />}
@@ -120,6 +119,16 @@ function ManualContent() {
             <li><strong>機体情報</strong> — 機体データベース管理画面に切替</li>
             <li><strong>ヘルプ</strong> — マニュアル / リリースノート / バージョン情報を別ウィンドウで表示（メイン画面と並べて閲覧可能）</li>
             <li><strong>時計</strong> — 現在時刻をリアルタイム表示（右端）</li>
+          </ul>
+        </Section>
+
+        <Section id="mobile-view" heading="スマホで見る">
+          <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+            <li>スマホで開くと、自動でスマホ用の並びになります（パソコンの画面は変わりません）。</li>
+            <li><strong>縦に持ったとき</strong> — 上の帯は2段（1段目=滑空場名と時計、2段目=タブ）。地図の下で<strong>「機体一覧」</strong>と<strong>「フライトログ」</strong>を切り替えます。右の <strong>▲ ▼</strong> で下の一覧を「標準・大きく・閉じる」に変えられ、閉じると地図がほぼ全画面になります。選んだ状態は次に開いたときも残ります。</li>
+            <li>警告の出ている機体があると、切替の帯に赤く<strong>「警告 n」</strong>と出ます（一覧を閉じていても分かります）。</li>
+            <li><strong>横に持ったとき</strong> — 左に地図、右に機体一覧／フライトログの切り替えを出します。上の帯は1段です。</li>
+            <li>フライトログは列が多いので、横にずらして見てください。機体を押すと、詳細は地図の左上に出ます。</li>
           </ul>
         </Section>
         <Section heading="マニュアルヘルプアイコン">
@@ -302,6 +311,22 @@ function ManualContent() {
             <ManualRow label="CPU温度" desc="60°C以上で橙色、70°C以上で赤色警告" />
             <ManualRow label="RAM 使用 / 空き" desc="メモリの使用量・空き容量（空きが少ない場合は再起動を推奨）" />
             <ManualRow label="ディスク使用" desc="ルートパーティションの使用量と使用率" />
+          </tbody></table>
+        </Section>
+
+        <Section id="status-network" heading="ネットワーク">
+          <p className="text-sm mb-2" style={{ color: "var(--color-text-secondary)" }}>
+            どの媒体でつながっているか、インターネットと OGN サーバーに出られているかを表示します。つながらないときの切り分けに使います。
+            IP アドレス・SSID・MAC アドレス・ゲートウェイ・DNS サーバーは、管理者ログイン中（またはリモートサポート中の管理者）だけ表示します。
+          </p>
+          <table className="w-full text-sm" style={{ borderCollapse: "collapse" }}><tbody>
+            <ManualRow label="インターネットへの出口" desc="外へ出ていく通信に使っている媒体（有線 LAN・Wi-Fi・モバイル）。「なし」はどこにも出られない状態" />
+            <ManualRow label="名前解決（DNS）" desc="ホスト名から IP アドレスを引けるか。「できません」はインターネットに出られていないか、DNS の設定の誤り" />
+            <ManualRow label="OGN サーバーへの送信" desc="受信した位置を OGN（aprs.glidernet.org）へ送る接続があるか。「未接続」だと ogn.ezoe.net などに機体が出ません" />
+            <ManualRow label="ホスト名" desc="同じ LAN のパソコン・スマホから開くときの名前（例 http://&lt;ホスト名&gt;.local/）" />
+            <ManualRow label="有線 LAN / Wi-Fi" desc="媒体ごとの接続状態・IP アドレス・通信速度・MAC アドレス。青い枠がインターネットの出口。MAC アドレスはルーターで IP を固定するときに使います" />
+            <ManualRow label="電波の強さ" desc="Wi-Fi の受信の強さ。-60 dBm 以上=良好、-70 まで=普通、-80 まで=弱い、それより下=とても弱い（途切れやすい）" />
+            <ManualRow label="VPN（CATVPN）" desc="リモートサポート用の VPN。VPN の IP・ホスト名と、ハブと最後に通信した時刻。3分以上通信が無いと「ハブと通信なし」" />
           </tbody></table>
         </Section>
 
@@ -820,11 +845,34 @@ const ICON_TABLE: { svg: string; label: string; desc: string }[] = [
 function ReleaseNotesContent() {
   return (
     <>
-      {/* v1.4.53 */}
+      {/* v1.4.54 */}
       <div className="flex items-center gap-3 mb-2">
+        <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.54</span>
+        <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-16</span>
+        <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: "var(--color-accent-light)", color: "var(--color-accent)" }}>最新</span>
+      </div>
+
+      <Card title="NEW: スマホ用の画面">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>スマホで開いたときに、画面全体が縮んで表示され、地図・一覧・フライトログが小さく詰まっていたのを直しました。スマホでは自動でスマホ用の並びになります。</li>
+          <li><strong>縦</strong>: 地図の下で「機体一覧」と「フライトログ」を切り替え、▲ ▼ で下の一覧の大きさ（標準・大きく・閉じる）を変えられます。警告があれば切替の帯に赤く表示します。</li>
+          <li><strong>横</strong>: 左に地図、右に機体一覧／フライトログ。上の帯は1段にまとめました。</li>
+          <li>ステータス・設定・OGN設定・機体情報・ヘルプも、余白を詰めて文字が折り返さないようにしました。パソコンの画面は変わりません。</li>
+        </ul>
+      </Card>
+
+      <Card title="NEW: ステータスに「ネットワーク」">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>インターネットへの出口（有線 LAN・Wi-Fi・モバイル）、名前解決（DNS）、OGN サーバーへの送信の状態を表示します。</li>
+          <li>媒体ごとに接続状態・IP アドレス・通信速度・MAC アドレス、Wi-Fi は SSID・電波の強さ（良好〜とても弱い）・周波数帯、VPN（CATVPN）は割り当ての IP・ホスト名・ハブと最後に通信した時刻を出します。</li>
+          <li>IP アドレス・SSID・MAC アドレスなどは、管理者ログイン中だけ表示します（ログインしていなくても、つながっているかと電波の強さは分かります）。</li>
+        </ul>
+      </Card>
+
+      {/* v1.4.53 */}
+      <div className="flex items-center gap-3 mb-2 mt-6">
         <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.53</span>
         <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-15</span>
-        <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: "var(--color-accent-light)", color: "var(--color-accent)" }}>最新</span>
       </div>
       <p className="text-xs mb-3" style={{ color: "var(--color-text-secondary)" }}>
         長野でのピスト運用（2026-12-12）でいただいたご要望と、見つかった問題への対応です。

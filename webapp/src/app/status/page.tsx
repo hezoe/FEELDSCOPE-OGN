@@ -3,6 +3,7 @@
 import { useEffect, useState, useCallback } from "react";
 import HelpHint from "@/components/HelpHint";
 import { useUnits } from "@/lib/UnitContext";
+import type { NetworkInfo, NetInterface } from "@/lib/net-info";
 
 interface SystemSummary {
   uptime: string;
@@ -82,6 +83,8 @@ interface StatusPayload {
   flight_log: FlightLogStats;
   /** 起動の記録(/boot に残す)。古い版のサーバ・記録の仕組みが無い機体は null/未定義 */
   boot_history?: { boots: BootRecord[]; last_alive: string | null } | null;
+  /** ネットワーク(古い版のサーバは未定義)。アドレス類は管理者ログイン中だけ入る */
+  network?: NetworkInfo | null;
 }
 
 /** ISO 時刻 → 「10/18 11:16」(端末の時刻帯=日本時間で表示) */
@@ -174,9 +177,9 @@ export default function StatusPage() {
   }, [units.openAdsb, units.openOgn, units.airfield.latitude, units.airfield.longitude]);
 
   return (
-    <main className="flex-1 flex items-start justify-center overflow-y-auto py-6 px-4 rounded-md" style={{ background: "var(--color-bg-primary)", border: "1px solid var(--color-border)" }}>
+    <main className="flex-1 flex items-start justify-center overflow-y-auto py-2 px-1 md:py-6 md:px-4 rounded-md" style={{ background: "var(--color-bg-primary)", border: "1px solid var(--color-border)" }}>
       <div
-        className="w-full max-w-4xl space-y-5 p-6 rounded"
+        className="w-full max-w-4xl space-y-5 p-3 md:p-6 rounded"
         style={{ background: "var(--color-bg-secondary)", border: "1px solid var(--color-border)" }}
       >
         {error && (
@@ -187,7 +190,7 @@ export default function StatusPage() {
 
         {/* System Summary */}
         <Card title="システム概要" helpId="status-system">
-          <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
             <Stat label="受信機名" value={data?.receiver_id || "—"} />
             <Stat label="稼働時間" value={data?.system?.uptime || "—"} />
             <Stat label="CPU負荷" value={data?.system?.load || "—"} mono />
@@ -198,6 +201,9 @@ export default function StatusPage() {
             <Stat label="ディスク使用" value={data?.system ? `${data.system.disk_used} / ${data.system.disk_total} (${data.system.disk_used_pct})` : "—"} mono />
           </div>
         </Card>
+
+        {/* Network */}
+        {data?.network && <NetworkCard net={data.network} />}
 
         {/* System Status */}
         <Card title="システムステータス" helpId="status-services">
@@ -437,7 +443,7 @@ export default function StatusPage() {
 
 function Card({ title, children, helpId }: { title: string; children: React.ReactNode; helpId?: string }) {
   return (
-    <fieldset className="p-5" style={{ background: "var(--color-bg-secondary)", border: "1px solid var(--color-border)", borderRadius: 4 }}>
+    <fieldset className="p-3 md:p-5 min-w-0" style={{ background: "var(--color-bg-secondary)", border: "1px solid var(--color-border)", borderRadius: 4 }}>
       <legend className="text-sm font-semibold px-2 inline-flex items-center" style={{ color: "var(--color-text-primary)" }}>
         {title}
         {helpId && <HelpHint sectionId={helpId} />}
@@ -461,3 +467,120 @@ function Stat({ label, value, mono, small, accent }: { label: string; value: str
     </div>
   );
 }
+
+/* ── ネットワーク ── */
+
+const KIND_LABEL: Record<NetInterface["kind"], string> = {
+  wired: "有線 LAN",
+  wifi: "Wi-Fi",
+  vpn: "VPN（CATVPN）",
+  mobile: "モバイル・USB",
+  other: "その他",
+};
+
+/** 電波の強さの目安(dBm) */
+function signalLabel(dbm: number | null): { text: string; accent?: "success" | "warning" | "danger" } {
+  if (dbm == null) return { text: "—" };
+  if (dbm >= -60) return { text: `${dbm} dBm（良好）`, accent: "success" };
+  if (dbm >= -70) return { text: `${dbm} dBm（普通）` };
+  if (dbm >= -80) return { text: `${dbm} dBm（弱い）`, accent: "warning" };
+  return { text: `${dbm} dBm（とても弱い）`, accent: "danger" };
+}
+
+function ageLabel(sec: number | null): string {
+  if (sec == null) return "まだ通信していません";
+  if (sec < 60) return `${sec}秒前`;
+  if (sec < 3600) return `${Math.floor(sec / 60)}分前`;
+  if (sec < 86400) return `${Math.floor(sec / 3600)}時間前`;
+  return `${Math.floor(sec / 86400)}日前`;
+}
+
+function ifTitle(it: NetInterface): string {
+  return `${KIND_LABEL[it.kind]}（${it.name}）`;
+}
+
+function NetworkCard({ net }: { net: NetworkInfo }) {
+  const exit = net.interfaces.find((i) => i.is_default);
+  const hasVpn = net.interfaces.some((i) => i.kind === "vpn");
+  return (
+    <Card title="ネットワーク" helpId="status-network">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        <Stat
+          label="インターネットへの出口"
+          value={exit ? ifTitle(exit) : net.route ? net.route.dev : "なし"}
+          accent={exit || net.route ? undefined : "danger"}
+        />
+        <Stat
+          label="名前解決（DNS）"
+          value={net.dns_ok == null ? "—" : net.dns_ok ? "正常" : "できません"}
+          accent={net.dns_ok == null ? undefined : net.dns_ok ? "success" : "danger"}
+        />
+        <Stat
+          label="OGN サーバーへの送信"
+          value={net.aprs_connected == null ? "—" : net.aprs_connected ? "接続中" : "未接続"}
+          accent={net.aprs_connected == null ? undefined : net.aprs_connected ? "success" : "warning"}
+        />
+        <Stat label="ホスト名" value={net.hostname ? `${net.hostname}.local` : "—"} mono />
+        {net.route?.gateway && <Stat label="ゲートウェイ" value={net.route.gateway} mono />}
+        {net.dns_servers && net.dns_servers.length > 0 && <Stat label="DNS サーバー" value={net.dns_servers.join(", ")} mono small />}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3">
+        {net.interfaces.map((it) => <NetIfBlock key={it.name} it={it} />)}
+        {!hasVpn && (
+          <div className="rounded p-2" style={{ border: "1px solid var(--color-border)" }}>
+            <div className="text-sm font-semibold mb-1">{KIND_LABEL.vpn}</div>
+            <p className="text-xs" style={{ color: "var(--color-text-secondary)" }}>
+              停止中です（リモートサポートが OFF、または未登録）。
+            </p>
+          </div>
+        )}
+      </div>
+
+      {net.redacted && (
+        <p className="text-xs mt-2" style={{ color: "var(--color-text-secondary)" }}>
+          IP アドレス・SSID・MAC アドレスなどは、管理者ログイン中だけ表示します（「設定」タブでログイン）。
+        </p>
+      )}
+    </Card>
+  );
+}
+
+function NetIfBlock({ it }: { it: NetInterface }) {
+  const vpnStale = it.kind === "vpn" && it.up && (it.vpn?.handshake_age_s == null || it.vpn.handshake_age_s > 180);
+  const status = !it.up
+    ? { text: it.kind === "wired" ? "ケーブル未接続" : "未接続", color: "var(--color-text-secondary)", bg: "rgba(160,160,176,0.15)" }
+    : vpnStale
+      ? { text: "ハブと通信なし", color: "var(--color-warning)", bg: "var(--color-warning-dim)" }
+      : { text: "接続中", color: "var(--color-success)", bg: "var(--color-success-dim)" };
+  const sig = signalLabel(it.wifi?.signal_dbm ?? null);
+  return (
+    <div className="rounded p-2 space-y-1 min-w-0" style={{ border: `1px solid ${it.is_default ? "var(--color-accent)" : "var(--color-border)"}` }}>
+      <div className="flex items-center gap-2 flex-wrap mb-1">
+        <span className="text-sm font-semibold">{ifTitle(it)}</span>
+        <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: status.bg, color: status.color }}>{status.text}</span>
+        {it.is_default && (
+          <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: "var(--color-accent-light)", color: "var(--color-accent)" }}>インターネットの出口</span>
+        )}
+      </div>
+      {it.ipv4 && <Stat label="IP アドレス" value={it.ipv4.length ? it.ipv4.join(", ") : "なし"} mono small />}
+      {it.kind === "wifi" && it.wifi && (
+        <>
+          {it.wifi.ssid !== undefined && <Stat label="SSID" value={it.wifi.ssid || "—"} small />}
+          <Stat label="電波の強さ" value={sig.text} accent={sig.accent} small />
+          <Stat label="周波数帯" value={it.wifi.band ? `${it.wifi.band}（${it.wifi.freq_mhz} MHz）` : "—"} small />
+          <Stat label="通信速度" value={it.wifi.tx_bitrate || "—"} mono small />
+        </>
+      )}
+      {it.kind === "wired" && <Stat label="通信速度" value={it.speed_mbps ? `${it.speed_mbps} Mbps` : "—"} mono small />}
+      {it.kind === "vpn" && it.vpn && (
+        <>
+          {it.vpn.hostname && <Stat label="ホスト名" value={it.vpn.hostname} mono small />}
+          <Stat label="ハブとの最後の通信" value={ageLabel(it.vpn.handshake_age_s)} accent={vpnStale ? "warning" : undefined} small />
+        </>
+      )}
+      {it.mac && <Stat label="MAC アドレス" value={it.mac} mono small />}
+    </div>
+  );
+}
+

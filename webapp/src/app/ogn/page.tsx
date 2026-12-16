@@ -213,9 +213,9 @@ export default function OgnPage() {
   }
 
   return (
-    <main className="flex-1 flex items-start justify-center overflow-y-auto py-6 px-4 rounded-md" style={{ background: "var(--color-bg-primary)", border: "1px solid var(--color-border)" }}>
+    <main className="flex-1 flex items-start justify-center overflow-y-auto py-2 px-1 md:py-6 md:px-4 rounded-md" style={{ background: "var(--color-bg-primary)", border: "1px solid var(--color-border)" }}>
       <div
-        className="w-full max-w-3xl space-y-5 p-6 rounded"
+        className="w-full max-w-3xl space-y-5 p-3 md:p-6 rounded"
         style={{ background: "var(--color-bg-secondary)", border: "1px solid var(--color-border)" }}
       >
         <AuthPanel />
@@ -582,7 +582,7 @@ export default function OgnPage() {
 function Card({ title, children, helpId }: { title: string; children: React.ReactNode; helpId?: string }) {
   return (
     <fieldset
-      className="p-5"
+      className="p-3 md:p-5 min-w-0"
       style={{ background: "var(--color-bg-secondary)", border: "1px solid var(--color-border)", borderRadius: 4 }}
     >
       <legend className="text-sm font-semibold px-2 inline-flex items-center" style={{ color: "var(--color-text-primary)" }}>

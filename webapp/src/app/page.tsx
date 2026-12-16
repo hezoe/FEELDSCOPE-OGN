@@ -24,7 +24,7 @@ export default function Home() {
   const { activeTab } = useTab();
 
   return (
-    <div className="flex flex-col h-screen p-1.5 gap-1.5" style={{ background: "var(--color-bg-primary)" }}>
+    <div className="app-root flex flex-col p-1.5 gap-1.5" style={{ background: "var(--color-bg-primary)" }}>
       <Navigation />
 
       {/* FlightMap: always mounted, hidden via CSS when not active */}

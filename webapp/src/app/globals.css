@@ -40,6 +40,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
+/* 画面いっぱいの高さ。スマホではアドレスバーの分を除いた高さ(dvh)にして、下の帯が隠れないようにする */
+.app-root { height: 100vh; height: 100dvh; }
+
 /* Standard button base */
 button, [role="button"] {
   font-family: inherit;
