@@ -51,10 +51,39 @@ offsets() {
   done
 }
 
+# chrony が動いている(問い合わせに答える)か
+chrony_running() {
+  command -v chronyc >/dev/null 2>&1 && chronyc -n tracking >/dev/null 2>&1
+}
+
+# 時計(壁時計)と「起動からの秒数」(誰も動かせない時計)の差。だれかが時計を動かすと、この値が変わる
+clock_gap() {
+  awk -v now="$(date +%s.%N)" '{ printf "%.3f\n", now - $1 }' /proc/uptime
+}
+
 force_sync() {
+  # 1) chrony が動いているなら、時計を動かすのは chrony に任せる。
+  #    2026-12-16 関宿: 下の 2) が時刻サーバーに問い合わせている数秒の間に chrony が時計を
+  #    +9865秒 直し、そのあと 2) が問い合わせ時点のずれ(+9865秒)をもう一度足したため、
+  #    時計が 2時間44分 進んだ(13秒後に OGN 起動時の ntpdate が戻した)。動かす仕組みを1つにすれば二重にならない。
+  if chrony_running; then
+    chronyc -a burst 4/4 >/dev/null 2>&1      # すぐに時刻サーバーへ問い合わせさせる
+    chronyc -a makestep >/dev/null 2>&1       # 測れていれば、すぐに合わせさせる
+    synced && return 0
+    # chrony がまだ合わせられないとき(時刻サーバーに届かないなど)だけ 2) へ進む
+  fi
+  # 2) 複数の時刻サーバーに問い合わせて合わせる
   if [ -x "$NTPDATE" ]; then
+    gap0=$(clock_gap)
     # 2つ以上が1秒以内で一致したら、その平均のずれだけ時計を動かす(0.5秒未満なら動かさない)
     off=$(offsets | awk 'NF { a[n++] = $1 } END { for (i = 0; i < n; i++) for (j = i + 1; j < n; j++) { d = a[i] - a[j]; if (d < 0) d = -d; if (d <= 1) { printf "%.6f\n", (a[i] + a[j]) / 2; exit } } }')
+    gap1=$(clock_gap)
+    # 問い合わせている間に、ほかの仕組み(chrony など)が時計を動かしていたら、測ったずれはもう古い。
+    # 足すと二重に直してしまうので合わせない(次の回でもう一度測る)
+    if awk -v a="$gap0" -v b="$gap1" 'BEGIN { d = a - b; if (d < 0) d = -d; exit !(d > 0.5) }'; then
+      echo "時刻サーバーに問い合わせている間に時計が動いたため、今回は合わせません: $(date -Is)" >&2
+      return 1
+    fi
     if [ -n "$off" ]; then
       if awk -v o="$off" 'BEGIN { exit !(o > 0.5 || o < -0.5) }'; then
         set_clock "@$(date +%s.%N | awk -v o="$off" '{ printf "%.3f", $1 + o }')" || return 1

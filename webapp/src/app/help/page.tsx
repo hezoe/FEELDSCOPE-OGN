@@ -332,7 +332,7 @@ function ManualContent() {
 
         <Section id="status-ogn-receiver" heading="OGN受信機">
           <p className="text-xs mb-2" style={{ color: "var(--color-text-secondary)" }}>
-            起動直後は、<strong>時計が合うまで（最大3分）受信を始めません</strong>（v1.4.31 から）。FLARM の電波は時刻で暗号化されていて、時計が狂ったまま受信すると位置がでたらめに解読され、OGN 全体へ配信されてしまうためです（Raspberry Pi には時計の電池が無く、電源断のあとは古い時刻から動き出します）。3分で合わなければいったん停止のままにし、受信機の見張り（2分ごと）が時計が合ってから起動します。時刻は複数の時刻サーバー（NICT・Google・Cloudflare）に問い合わせ、2つ以上が一致したときだけ合わせます（v1.4.34 から。1台だけの答えでは合わせません）。ネットの無い場所で時計を待たずに受信したい場合は、SD カードの起動用の区画に <code>feeldscope-no-time-wait</code> という空のファイルを置いてください。
+            起動直後は、<strong>時計が合うまで（最大3分）受信を始めません</strong>（v1.4.31 から）。FLARM の電波は時刻で暗号化されていて、時計が狂ったまま受信すると位置がでたらめに解読され、OGN 全体へ配信されてしまうためです（Raspberry Pi には時計の電池が無く、電源断のあとは古い時刻から動き出します）。3分で合わなければいったん停止のままにし、受信機の見張り（2分ごと）が時計が合ってから起動します。時計を合わせるのは、ふだんは受信機に入っている時刻合わせの仕組み（chrony）に任せます（v1.4.57 から。2つの仕組みが同時に直すと、同じ分を二重に足してしまうため）。chrony が合わせられないときだけ、複数の時刻サーバー（NICT・Google・Cloudflare）に問い合わせ、2つ以上が一致したときに合わせます（1台だけの答えでは合わせません）。問い合わせている間に時計が動いた場合は、その回は合わせずに測り直します。ネットの無い場所で時計を待たずに受信したい場合は、SD カードの起動用の区画に <code>feeldscope-no-time-wait</code> という空のファイルを置いてください。
           </p>
           <p className="text-xs mb-2" style={{ color: "var(--color-text-secondary)" }}>
             受信ソフトは起動のたびに、OGN 公式の設定マネージャが <code>download.glidernet.org</code>（OGN 運営のサーバー）から最新版を取ってから動き出します。このサーバーが止まっていると設定マネージャが「つながるまで永久に待つ」ため、手元に受信ソフトがあっても受信が始まりませんでした（2026-10-22 滝川で約6時間）。v1.4.35 から、受信機の見張り（2分ごと）が<strong>設定マネージャが4分以上つながるのを待っていたら止めて、手元の受信ソフトと設定のまま受信を始めます</strong>（ダウンロードや展開の途中は止めません）。そのため、サーバーの停止中に再起動しても、起動から5〜8分ほどで受信が戻ります。
@@ -850,11 +850,26 @@ const ICON_TABLE: { svg: string; label: string; desc: string }[] = [
 function ReleaseNotesContent() {
   return (
     <>
-      {/* v1.4.56 */}
+      {/* v1.4.57 */}
       <div className="flex items-center gap-3 mb-2">
-        <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.56</span>
+        <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.57</span>
         <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-16</span>
         <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: "var(--color-accent-light)", color: "var(--color-accent)" }}>最新</span>
+      </div>
+
+      <Card title="FIX: 起動直後に時計が二重に直され、大きく進むことがあった">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>2026-12-16 の関宿の起動で、時計が<strong>約2時間44分進んだ状態</strong>になっていました。起動時の時計待ちが時刻サーバーに問い合わせている数秒の間に、受信機の時刻合わせ（chrony）が時計を正しく直し、そのあと時計待ちが問い合わせ時点のずれをもう一度足していました。</li>
+          <li>このときは13秒後に OGN 起動時の時刻合わせが元に戻し、そのあとに受信を始めたため、FLARM の解読に影響はありませんでした。ただ、その時刻合わせまで失敗すると、時計が大きくずれたまま受信を始めるおそれがありました。</li>
+          <li>chrony が動いているときは、<strong>時計を動かすのを chrony に任せる</strong>ようにしました（時計待ちは chrony に「今すぐ問い合わせて合わせる」よう頼むだけ）。</li>
+          <li>chrony が合わせられないときだけ、これまでどおり複数の時刻サーバーの答えで合わせます。そのときも、<strong>問い合わせている間に時計が動いていたら合わせずに測り直す</strong>ようにしました。</li>
+        </ul>
+      </Card>
+
+      {/* v1.4.56 */}
+      <div className="flex items-center gap-3 mb-2 mt-6">
+        <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.56</span>
+        <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-16</span>
       </div>
       <p className="text-xs mb-3" style={{ color: "var(--color-text-secondary)" }}>
         関宿（屋外設置後・フレッツ光）で、機体情報のオンライン取得が失敗した件への対応です。この回線から OGN のサーバー（フランス）への通信が
