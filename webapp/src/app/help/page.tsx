@@ -755,7 +755,8 @@ function ManualContent() {
           <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
             <li><strong>設定を保存して受信機を再起動</strong> — 設定変更を保存＋rtlsdr-ogn再起動。書き込んだ内容を読み戻して確認し、一致したときだけ成功と表示します</li>
             <li><strong>受信機のみ再起動</strong> — 設定は変更せずrtlsdr-ognだけ再起動</li>
-            <li>どちらも<strong>完了まで1〜2分かかります</strong>。受信機の起動は時刻合わせとOGN公式の設定マネージャ（疎通確認・自己更新）を済ませてから始まるためです。状態ページが実際に応答したことを確かめてから結果を出すので、画面が返るまで閉じずにお待ちください</li>
+            <li>どちらも<strong>完了まで1〜2分かかります</strong>。受信機の起動は時刻合わせとOGN公式の設定マネージャ（疎通確認・自己更新・受信ソフトのダウンロード）を済ませてから始まるためです。状態ページが実際に応答したことを確かめてから結果を出すので、画面が返るまで閉じずにお待ちください</li>
+            <li>OGN の配布サーバー（フランス）への回線が遅い場所では、受信ソフトのダウンロードに時間がかかり、<strong>最長4分ほど</strong>待つことがあります（v1.4.56 から）。4分たっても上がらないときは、設定マネージャがまだダウンロード中なら「まだ起動中です」と表示し、止めずにそのまま待ちます。数分後にステータス画面で受信の状態を確かめてください</li>
             <li><strong>保存内容を確認</strong> — 保存せずに、設定ファイル・再インストール用の設定・受信機が実際に使っている値を並べて比べます。食い違っていればその場所と理由（所有者・パーミッション・エラー内容）を表示します</li>
             <li>3つのボタンとも<strong>管理者ログインが必要</strong>です（v1.4.39 から。画面のログイン欄から。アカウントは設定画面と共通）。設定の閲覧はログイン不要です</li>
           </ul>
@@ -800,6 +801,10 @@ function ManualContent() {
             <li>ネット側に値が無い項目は、<strong>手で入力した内容がそのまま残ります</strong></li>
             <li><strong>機体種別（グライダー / 曳航機 など）は変更しません。</strong>どちらのサービスにも無い情報で、曳航の判定に使っているためです</li>
             <li>本人が識別の公開を拒否している機体（DDB の設定）は取り込みません</li>
+            <li>取得は<strong>https だけ</strong>で行います（v1.4.56 から。途中で中身を差し替えられないようにするため）</li>
+            <li>取得は裏側で進み、画面には<strong>取得した量・速さ・経過時間</strong>が出ます。OGN DDB は約5MBあり、回線によっては数分かかります（関宿では約5分）。<strong>最長15分</strong>まで待ちます。画面を閉じても取得は続き、開き直すと続きから表示します</li>
+            <li>1KB/秒を下回ったまま60秒続いたときは、止まっているとみなして打ち切ります。時間をおいてもう一度押してください</li>
+            <li>電源を入れた直後で受信機の時計がまだ合っていないときは、https の証明書を確かめられないため、<strong>時計が合ってから</strong>取りに行きます</li>
             <li>ネットに出られない場合は失敗します。結果は実行後に画面へ表示されます</li>
             <li><strong>固定化(OverlayFS)がONでも実行できます。</strong>ただし取り込んだ内容はメモリ上にだけ残り、再起動すると元に戻ります（追加・編集・削除と同じ扱いです）</li>
             <li>取り込んだあとに手で直すと、登録番号に <span style={{ color: "var(--color-warning)" }}>⚠</span> が付きます。オンライン側が登録の正本なので、こちらの値が誤っている可能性があるという印です。次にオンライン取得すると正本の値へ戻ります</li>
@@ -845,11 +850,45 @@ const ICON_TABLE: { svg: string; label: string; desc: string }[] = [
 function ReleaseNotesContent() {
   return (
     <>
-      {/* v1.4.55 */}
+      {/* v1.4.56 */}
       <div className="flex items-center gap-3 mb-2">
-        <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.55</span>
+        <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.56</span>
         <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-16</span>
         <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: "var(--color-accent-light)", color: "var(--color-accent)" }}>最新</span>
+      </div>
+      <p className="text-xs mb-3" style={{ color: "var(--color-text-secondary)" }}>
+        関宿（屋外設置後・フレッツ光）で、機体情報のオンライン取得が失敗した件への対応です。この回線から OGN のサーバー（フランス）への通信が
+        約17KB/秒と遅く、OGN DDB（約5MB）を90秒の制限時間内に取り切れていませんでした。
+      </p>
+
+      <Card title="FIX: 遅い回線でも機体情報のオンライン取得ができるように">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>取得を裏側で進めるようにし、<strong>最長15分</strong>まで待つようにしました（これまでは90秒で打ち切り）。</li>
+          <li>取得中は、OGN DDB と FlarmNet の<strong>取得した量・速さ・経過時間</strong>を表示します。画面を閉じても取得は続き、開き直すと続きから表示します。</li>
+          <li>1KB/秒を下回ったまま60秒続いたときは、止まっているとみなして打ち切り、もう一度押すよう案内します。</li>
+          <li>FlarmNet（小さく速い）を先に、OGN DDB をあとに、1つずつ取るようにしました。</li>
+        </ul>
+      </Card>
+
+      <Card title="SEC: OGN DDB を https で取得">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>OGN DDB を平文の http で取っていたのを、<strong>https だけ</strong>で取るようにしました。途中で機体情報を差し替えられないようにするためです。</li>
+          <li>電源を入れた直後で受信機の時計がまだ合っていないときは、https の証明書を確かめられないため、<strong>時計が合うのを待ってから</strong>取りに行きます。</li>
+        </ul>
+      </Card>
+
+      <Card title="CHG: 受信機の再起動を最長4分まで待つ">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>OGN 設定の「設定を保存して受信機を再起動」「受信機のみ再起動」で、起動を待つ時間を150秒から<strong>4分</strong>に延ばしました。回線が遅い場所では、受信ソフトのダウンロードに時間がかかるためです。</li>
+          <li>4分たっても上がらないときは、設定マネージャがまだダウンロード中なら「失敗」ではなく<strong>「まだ起動中です」</strong>と表示し、止めずに待ちます。</li>
+          <li>待っている間、画面に所要時間の目安を表示します。</li>
+        </ul>
+      </Card>
+
+      {/* v1.4.55 */}
+      <div className="flex items-center gap-3 mb-2 mt-6">
+        <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.55</span>
+        <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-16</span>
       </div>
 
       <Card title="SEC: 部品のセキュリティ更新">

@@ -14,8 +14,23 @@ export const OGN_RECEIVER_CONF_PATH = "/boot/OGN-receiver.conf";
 /** 受信機の再起動ログ。切り離して動かすので出力はここへ逃がす */
 export const OGN_RESTART_LOG = "/tmp/feeldscope-ogn-restart.log";
 
-/** 起動を待つ上限。ntpdate + OGN-receiver-config-manager で 60 秒前後かかる */
-export const OGN_START_WAIT_MS = 150_000;
+/** 起動を待つ上限。ntpdate + OGN-receiver-config-manager で 60 秒前後かかる。
+ *  2026-12-16: 関宿(フレッツ)では OGN の配布サーバー(仏)が 14KB/秒ほどしか出ず、
+ *  受信ソフトのダウンロードだけで数十秒〜数分かかることがある。150 秒では「失敗」と
+ *  出てしまうので 4 分に延ばす(Node の 1 要求の上限 5 分に収まる長さ)。
+ *  それでも上がらないときは、設定マネージャがまだ動いているか(ダウンロード中か)を見て、
+ *  動いていれば「起動中」として扱う(止めずに待つ)。 */
+export const OGN_START_WAIT_MS = 240_000;
+
+/** 設定マネージャ(受信ソフトのダウンロード・展開をする)がまだ動いているか */
+async function ognManagerRunning(): Promise<boolean> {
+  try {
+    await run("pgrep", ["-f", "OGN-receiver-config-manager"], { timeout: 5_000 });
+    return true;   // 終了コード 0 = 見つかった
+  } catch {
+    return false;
+  }
+}
 
 /** 受信機の起動・停止。値を埋め込まない固定文字列であること（sh -c に渡すため）。
  *
@@ -102,7 +117,7 @@ export function sleep(ms: number): Promise<void> {
  * 「コマンドが 0 で返ったから成功」にはしない。止まっているのに成功と表示するのが
  * いちばん困る。
  */
-export async function restartOgnReceiver(port: number): Promise<{ ok: boolean; detail: string }> {
+export async function restartOgnReceiver(port: number): Promise<{ ok: boolean; detail: string; pending?: boolean }> {
   // 受信機を持たない端末（VPSのデモ機など）で 150 秒待たされないよう先に見る
   try {
     await access("/etc/init.d/rtlsdr-ogn", constants.X_OK);
@@ -126,6 +141,17 @@ export async function restartOgnReceiver(port: number): Promise<{ ok: boolean; d
       return { ok: true, detail: `${sec}秒で起動を確認しました` };
     }
     await sleep(5_000);
+  }
+  // 上限まで待っても上がらない。設定マネージャがまだ動いていれば、遅い回線で
+  // 受信ソフトをダウンロード中とみなし、失敗ではなく「起動中」と伝える(止めない)
+  if (await ognManagerRunning()) {
+    return {
+      ok: true,
+      pending: true,
+      detail:
+        `${Math.round(OGN_START_WAIT_MS / 1000 / 60)}分たってもまだ起動中です。回線が遅く、OGN の受信ソフトを` +
+        `ダウンロードしているところです。止めずにそのまま待っています。数分後にステータス画面で受信の状態を確かめてください`,
+    };
   }
   return {
     ok: false,

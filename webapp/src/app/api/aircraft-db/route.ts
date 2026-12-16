@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
-import { readFile, rename, unlink, writeFile } from "fs/promises";
-import { run } from "@/lib/run";
+import { readFile, rename, stat, unlink, writeFile } from "fs/promises";
+import { run, runQuietStdout } from "@/lib/run";
 import type { AircraftDatabase, AircraftRecord, AircraftTypeCode } from "@/lib/types";
 import { AIRCRAFT_TYPE_OPTIONS } from "@/lib/types";
 import { findKeyByAddress, hexAddress } from "@/lib/aircraft-id";
@@ -56,8 +56,10 @@ async function writeDb(db: AircraftDatabase): Promise<void> {
 
 // ── オンライン取得（OGN DDB / FlarmNet から JA 登録機を取り込む） ──
 
-/** OGN DDB。JSON。device_id は接頭辞なしの6桁16進 */
-const DDB_URL = "http://ddb.glidernet.org/download/?j=1";
+/** OGN DDB。JSON。device_id は接頭辞なしの6桁16進。
+ *  https で取る(2026-12-16): 屋外設置後の関宿で http(80番)だけが通らず取得に失敗した。
+ *  回線側のフィルタが平文の http だけを遮ることがあるうえ、途中で中身を差し替えられないためにも https にする */
+const DDB_URL = "https://ddb.glidernet.org/download/?j=1";
 /** FlarmNet 公式(LXNAV形式)。全バイト +1 の難読化がかかっている */
 const FLARMNET_URL = "https://www.flarmnet.org/files/lxnav.fln";
 /** 取り込む登録記号: JA + 英数4桁（JA1234 / JA12AB のほか、JATEST などの
@@ -65,7 +67,13 @@ const FLARMNET_URL = "https://www.flarmnet.org/files/lxnav.fln";
 const JA_RE = /^JA[0-9A-Z]{4}$/;
 /** DDB の device_type から機体IDの接頭辞へ。新規に作るときだけ使う */
 const DEVICE_TYPE_PREFIX: Record<string, string> = { I: "ICA", F: "FLR", O: "OGN" };
-const NET_TIMEOUT_MS = 90_000;
+/** 1回の取得の上限(秒)。2026-12-16 関宿(フレッツ)では DDB が約17KB/秒しか出ず、
+ *  4.9MB に約5分かかった。以前の90秒では必ず途中で打ち切られていたので、遅い回線でも
+ *  取り切れる長さにする。取得は画面の要求とは切り離して裏で進める(下の OnlineJob)。 */
+const NET_MAX_TIME_S = 15 * 60;
+/** この速さ(バイト/秒)を下回ったまま STALL_TIME_S 秒続いたら、止まっているとみなして打ち切る */
+const STALL_BYTES_PER_S = 1024;
+const STALL_TIME_S = 60;
 
 /** ネット側から拾えた項目。空文字は「その源には無い」を意味する */
 interface NetRecord {
@@ -85,18 +93,116 @@ interface NetRecord {
  * 2026-09-20 実機確認）。curl は IPv4 へ落ちるので確実に取れる。
  * 中身が数MBかつ FlarmNet はバイナリなので、パイプではなく一時ファイルを介す。
  */
-async function fetchBuffer(url: string): Promise<Buffer> {
+type SourceKey = "ddb" | "flarmnet";
+
+/** 取得中のファイル。進み具合は、この一時ファイルの大きさを見て画面に出す */
+interface SourceProgress {
+  tmp?: string;
+  /** 取り始めた時刻(単調な時計 performance.now の値) */
+  t0?: number;
+  bytes: number;
+  done: boolean;
+  /** 1回目が時刻のずれらしい失敗で、時計を待っている */
+  waitingClock?: boolean;
+}
+
+async function fetchOnce(url: string, prog?: SourceProgress): Promise<Buffer> {
   const tmp = `/tmp/feeldscope-acdb-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  if (prog) { prog.tmp = tmp; prog.t0 = performance.now(); prog.bytes = 0; prog.done = false; }
   try {
+    // -S: 失敗の理由(証明書の期限など)を stderr に出させる。時刻のずれの判定に使う
+    // --speed-limit/--speed-time: 遅いだけなら待つが、止まったままなら打ち切る
     await run("curl", [
-      "-sfL", "--max-time", String(Math.floor(NET_TIMEOUT_MS / 1000)),
+      "-sSfL", "--proto", "=https", "--proto-redir", "=https",
+      "--max-time", String(NET_MAX_TIME_S),
+      "--speed-limit", String(STALL_BYTES_PER_S), "--speed-time", String(STALL_TIME_S),
       "-A", "FEELDSCOPE-OGN/1.0", "-o", tmp, url,
-    ], { timeout: NET_TIMEOUT_MS + 10_000 });
-    return await readFile(tmp);
+    ], { timeout: (NET_MAX_TIME_S + 30) * 1000 });
+    const buf = await readFile(tmp);
+    if (prog) { prog.bytes = buf.length; prog.done = true; prog.tmp = undefined; }
+    return buf;
   } catch (e) {
-    throw new Error(`${url} の取得に失敗しました: ${e instanceof Error ? e.message : String(e)}`);
+    // curl の 28 は時間切れ。遅すぎる・止まっていることを分かる言葉で伝える
+    const o = e as { code?: unknown };
+    if (o?.code === 28) {
+      throw Object.assign(new Error(
+        `通信が遅すぎるか止まったため打ち切りました(${STALL_TIME_S}秒続けて ${STALL_BYTES_PER_S / 1024}KB/秒を下回った、` +
+        `または ${NET_MAX_TIME_S / 60}分で取り切れなかった)。時間をおいてもう一度押してください`), { code: 28 });
+    }
+    throw e;
   } finally {
+    if (prog) prog.tmp = undefined;
     await unlink(tmp).catch(() => { /* 消せなくても実害は無い */ });
+  }
+}
+
+/* ── 時刻合わせを待つ ──
+ * 受信機(Raspberry Pi)には時計の電池が無く、電源を入れた直後は時計が古い。
+ * 時計が合う(NTP)前に https で取りに行くと、証明書が「まだ有効期間前」に見えて失敗する。
+ * そこで、時計が合っていなければ合うまで待ってから取りに行く(2026-12-16 浩さん指示)。
+ * 待ち時間は単調な時計(performance.now)で測る。時計が合った瞬間に Date.now() が飛ぶため。 */
+
+/** 時計を待つ上限。取得は裏で進めるので、画面の要求の制限時間には縛られない */
+const CLOCK_WAIT_MS = 5 * 60_000;
+const CLOCK_POLL_MS = 5_000;
+/** 起動からこの時間内だけ、取得の前に時刻合わせを待つ(それ以降は証明書の失敗を見てから待つ) */
+const BOOT_WINDOW_S = 15 * 60;
+
+/** 時計が合っているか。true=合っている false=まだ null=確かめられない。
+ *  判定は feeldscope-wait-time.sh の synced() と同じ: chrony の Leap status が Normal か、カーネルの同期フラグ */
+async function clockSynced(): Promise<boolean | null> {
+  const tracking = await runQuietStdout("chronyc", ["-n", "tracking"], { timeout: 5000 });
+  if (/^Leap status\s*:\s*Normal/m.test(tracking)) return true;
+  const v = (await runQuietStdout("timedatectl", ["show", "-p", "NTPSynchronized", "--value"], { timeout: 5000 })).trim();
+  if (v === "yes") return true;
+  // どちらかの答えが得られていれば「まだ」、どちらも得られなければ確かめられない
+  return tracking.trim() || v === "no" ? false : null;
+}
+
+async function uptimeSeconds(): Promise<number | null> {
+  try {
+    const n = parseFloat((await readFile("/proc/uptime", "utf-8")).split(" ")[0]);
+    return Number.isFinite(n) ? n : null;
+  } catch { return null; }
+}
+
+/** 時計が合うまで(最長 maxMs)待つ。合ったら true、待ちきれなければ false、確かめられなければ null */
+async function waitForClock(maxMs: number): Promise<boolean | null> {
+  const start = performance.now();
+  let s = await clockSynced();
+  while (s === false && performance.now() - start < maxMs) {
+    await new Promise((r) => setTimeout(r, CLOCK_POLL_MS));
+    s = await clockSynced();
+  }
+  return s;
+}
+
+/** curl の失敗が、時刻のずれによる証明書の失敗らしいか(60=証明書の検証に失敗) */
+function looksLikeClockError(e: unknown): boolean {
+  const o = e as { code?: unknown; stderr?: unknown };
+  const msg = String(o?.stderr ?? "") + " " + (e instanceof Error ? e.message : "");
+  return o?.code === 60 || /not yet valid|certificate has expired|certificate is not yet|expired/i.test(msg);
+}
+
+async function fetchBuffer(url: string, prog?: SourceProgress): Promise<Buffer> {
+  try {
+    return await fetchOnce(url, prog);
+  } catch (e) {
+    if (looksLikeClockError(e)) {
+      // 時計がまだ合っていないとみて、合うのを待ってからもう一度だけ取りに行く
+      if (prog) prog.waitingClock = true;
+      const synced = await waitForClock(CLOCK_WAIT_MS);
+      if (prog) prog.waitingClock = false;
+      try {
+        return await fetchOnce(url, prog);
+      } catch (e2) {
+        const why = e2 instanceof Error ? e2.message : String(e2);
+        throw new Error(synced === false
+          ? `${url} を取れませんでした。受信機の時計がまだ合っていない(時刻合わせを待ちきれなかった)ため、https の証明書を確かめられません。時間をおいてもう一度押してください。(${why})`
+          : `${url} の取得に失敗しました: ${why}`);
+      }
+    }
+    throw new Error(`${url} の取得に失敗しました: ${e instanceof Error ? e.message : String(e)}`);
   }
 }
 
@@ -138,6 +244,90 @@ interface DdbDevice {
   registration?: string; cn?: string; identified?: string;
 }
 
+/* ── オンライン取得を裏で進める ──
+ * 遅い回線では取得に数分かかる。画面の1回の要求で待つと Node の制限時間(5分)や
+ * ブラウザの都合で途切れるので、ボタンで始めて裏で進め、画面は2秒ごとに進み具合を聞く。
+ * 受信機の webapp は1プロセスなので、状態はこのモジュールの中に持つ(再起動で消えてよい)。 */
+type JobPhase = "clock" | "download" | "merge";
+interface OnlineJob {
+  state: "running" | "done" | "error";
+  phase: JobPhase;
+  /** 始めた時刻(表示用)と、経過時間を測るための単調な時計の値 */
+  startedAt: string;
+  t0: number;
+  sources: Record<SourceKey, SourceProgress>;
+  result?: MergeSummary;
+  error?: string;
+  finishedAt?: string;
+}
+let onlineJob: OnlineJob | null = null;
+
+async function sourceStatus(p: SourceProgress) {
+  let bytes = p.bytes;
+  if (!p.done && p.tmp) {
+    try { bytes = (await stat(p.tmp)).size; } catch { /* まだ作られていない */ }
+  }
+  const sec = p.t0 !== undefined ? (performance.now() - p.t0) / 1000 : 0;
+  return {
+    bytes,
+    done: p.done,
+    waitingClock: !!p.waitingClock,
+    bytesPerSec: !p.done && sec > 1 ? Math.round(bytes / sec) : null,
+  };
+}
+
+async function onlineJobStatus() {
+  const j = onlineJob;
+  if (!j) return { state: "idle" as const };
+  return {
+    state: j.state,
+    phase: j.phase,
+    startedAt: j.startedAt,
+    elapsedSec: Math.round((performance.now() - j.t0) / 1000),
+    sources: { ddb: await sourceStatus(j.sources.ddb), flarmnet: await sourceStatus(j.sources.flarmnet) },
+    ...(j.result ? { result: j.result } : {}),
+    ...(j.error ? { error: j.error } : {}),
+    ...(j.finishedAt ? { finishedAt: j.finishedAt } : {}),
+  };
+}
+
+function startOnlineJob(who: string): void {
+  const job: OnlineJob = {
+    state: "running", phase: "download", startedAt: new Date().toISOString(), t0: performance.now(),
+    sources: { ddb: { bytes: 0, done: false }, flarmnet: { bytes: 0, done: false } },
+  };
+  onlineJob = job;
+  void (async () => {
+    try {
+      const net = await fetchOnlineRecords(job);
+      const db = await readDb();
+      const summary = mergeOnline(db, net.records);
+      summary.optedOut = net.optedOut;
+      summary.dupSkipped = net.dupSkipped;
+      summary.sources = {
+        ddb: net.ddbTotal, ddbJa: net.ddbJa,
+        flarmnet: net.flarmnetTotal, flarmnetJa: net.flarmnetJa,
+      };
+      // 追加も更新も無くても、控え(online)と取得日時は毎回書き直す。
+      // ここを「変更があったときだけ」にすると、2回目以降の取得で控えが
+      // 作られないままになる（実機で踏んだ）。ボタンを押したときだけ動く
+      // 手動操作なので、毎回書いても SD への負担は問題にならない。
+      await writeDb(db);
+      job.result = summary;
+      job.state = "done";
+      console.log(`[aircraft-db] fetch-online from ${who}: `
+        + `新規${summary.added.length} 更新${summary.updated.length} 変更なし${summary.unchanged}`
+        + ` (${Math.round((performance.now() - job.t0) / 1000)}秒)`);
+    } catch (e) {
+      job.error = e instanceof Error ? e.message : String(e);
+      job.state = "error";
+      console.log(`[aircraft-db] fetch-online from ${who} 失敗: ${job.error}`);
+    } finally {
+      job.finishedAt = new Date().toISOString();
+    }
+  })();
+}
+
 interface OnlineFetch {
   records: Map<string, NetRecord>;
   ddbTotal: number; ddbJa: number; flarmnetTotal: number; flarmnetJa: number;
@@ -150,8 +340,20 @@ interface OnlineFetch {
  * （2026-09 時点で全15,000件中9件）、DDB には20件超あるため。
  * FlarmNet は DDB に無い項目（操縦者名）と、DDB が空の項目を埋めるのに使う。
  */
-async function fetchOnlineRecords(): Promise<OnlineFetch> {
-  const [ddbBuf, flnBuf] = await Promise.all([fetchBuffer(DDB_URL), fetchBuffer(FLARMNET_URL)]);
+async function fetchOnlineRecords(job?: OnlineJob): Promise<OnlineFetch> {
+  // 起動直後で時計がまだ合っていなければ、合うのを待ってから取りに行く
+  const up = await uptimeSeconds();
+  if (up !== null && up < BOOT_WINDOW_S && (await clockSynced()) === false) {
+    if (job) job.phase = "clock";
+    await waitForClock(CLOCK_WAIT_MS);
+  }
+  if (job) job.phase = "download";
+  // 1つずつ取る。並べて取ると、片方が失敗しても もう片方の curl が裏で走り続け、
+  // 遅い回線でもう一度押したときに同じものを二重に取ってしまう。
+  // 小さくて速い FlarmNet を先にし、失敗したら時間のかかる DDB には進まない。
+  const flnBuf = await fetchBuffer(FLARMNET_URL, job?.sources.flarmnet);
+  const ddbBuf = await fetchBuffer(DDB_URL, job?.sources.ddb);
+  if (job) job.phase = "merge";
 
   const ddbAll: DdbDevice[] = JSON.parse(ddbBuf.toString("utf-8")).devices || [];
   const flarmnet = parseFlarmNet(flnBuf);
@@ -393,26 +595,19 @@ export async function POST(req: Request) {
   try {
     const body = (await req.json().catch(() => ({}))) as { action?: string; device_ids?: unknown };
 
+    // オンライン取得を始める。もう動いていれば新しく始めず、今の進み具合を返す
     if (body.action === "fetch-online") {
       const denied = await denyUnlessAuthorized(req);
       if (denied) return denied;
-      const net = await fetchOnlineRecords();
-      const db = await readDb();
-      const summary = mergeOnline(db, net.records);
-      summary.optedOut = net.optedOut;
-      summary.dupSkipped = net.dupSkipped;
-      summary.sources = {
-        ddb: net.ddbTotal, ddbJa: net.ddbJa,
-        flarmnet: net.flarmnetTotal, flarmnetJa: net.flarmnetJa,
-      };
-      // 追加も更新も無くても、控え(online)と取得日時は毎回書き直す。
-      // ここを「変更があったときだけ」にすると、2回目以降の取得で控えが
-      // 作られないままになる（実機で踏んだ）。ボタンを押したときだけ動く
-      // 手動操作なので、毎回書いても SD への負担は問題にならない。
-      await writeDb(db);
-      console.log(`[aircraft-db] fetch-online from ${clientIpFromRequest(req) || "不明"}: `
-        + `新規${summary.added.length} 更新${summary.updated.length} 変更なし${summary.unchanged}`);
-      return NextResponse.json(summary);
+      if (onlineJob?.state !== "running") startOnlineJob(clientIpFromRequest(req) || "不明");
+      return NextResponse.json(await onlineJobStatus(), { status: 202 });
+    }
+
+    // オンライン取得の進み具合(画面が2秒ごとに聞く)
+    if (body.action === "fetch-online-status") {
+      const denied = await denyUnlessAuthorized(req);
+      if (denied) return denied;
+      return NextResponse.json(await onlineJobStatus());
     }
 
     const { device_ids } = body;

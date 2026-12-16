@@ -489,6 +489,7 @@ export async function POST(request: Request) {
         const cur = await getOgnConfig();
         const r = await restartOgnReceiver(cur.httpPort);
         if (!r.ok) throw new Error(`受信機を再起動できませんでした。${r.detail}`);
+        if (r.pending) return NextResponse.json({ ok: true, message: `OGN受信機を再起動しています。${r.detail}。` });
         return NextResponse.json({ ok: true, message: `OGN受信機を再起動しました（${r.detail}）。` });
       }
       default:

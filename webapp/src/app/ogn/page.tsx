@@ -566,6 +566,13 @@ export default function OgnPage() {
           <HelpHint sectionId="ogn-actions" />
         </div>
 
+        {(saving || restarting) && (
+          <p className="text-xs" style={{ color: "var(--color-text-secondary)" }}>
+            受信機の再起動を待っています。ふだんは1〜2分ですが、受信ソフトを OGN の配布サーバーから取り直すため、
+            回線によっては最長4分ほどかかります。この画面のままお待ちください。
+          </p>
+        )}
+
         {report && <ReportCard report={report} />}
 
         <p className="text-xs" style={{ color: "var(--color-text-secondary)" }}>

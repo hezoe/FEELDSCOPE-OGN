@@ -1,10 +1,21 @@
 "use client";
 
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import type { AircraftRecord, AircraftTypeCode, AircraftDatabase } from "@/lib/types";
 import { AIRCRAFT_TYPE_OPTIONS } from "@/lib/types";
 import HelpHint from "@/components/HelpHint";
 import AuthPanel from "@/components/AuthPanel";
+
+/** オンライン取得の進み具合（/api/aircraft-db の fetch-online-status が返す形） */
+interface SourceProgress { bytes: number; done: boolean; waitingClock: boolean; bytesPerSec: number | null }
+interface OnlineJobStatus {
+  state: "idle" | "running" | "done" | "error";
+  phase?: "clock" | "download" | "merge";
+  elapsedSec?: number;
+  sources?: { ddb: SourceProgress; flarmnet: SourceProgress };
+  result?: OnlineResult;
+  error?: string;
+}
 
 /** オンライン取得の結果（/api/aircraft-db の fetch-online が返す形） */
 interface OnlineResult {
@@ -53,6 +64,19 @@ const EMPTY_RECORD: Omit<AircraftRecord, "device_id"> = {
   aircraft_type: "glider",
 };
 
+/** オンライン取得の API。取得そのものはサーバーの裏で進み、ここは始める/聞くだけ */
+async function postOnline(action: "fetch-online" | "fetch-online-status"): Promise<OnlineJobStatus> {
+  const res = await fetch("/api/aircraft-db", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ action }),
+    cache: "no-store",
+  });
+  const data = await res.json();
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data as OnlineJobStatus;
+}
+
 export default function AircraftDbPage() {
   const [db, setDb] = useState<AircraftDatabase>({});
   const [loading, setLoading] = useState(true);
@@ -64,6 +88,7 @@ export default function AircraftDbPage() {
   const [fetching, setFetching] = useState(false);
   const [fetchResult, setFetchResult] = useState<OnlineResult | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
+  const [fetchProgress, setFetchProgress] = useState<OnlineJobStatus | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   // 編集・削除・オンライン取得は管理者ログインかリモートサポートの操作者だけ（API が 401 を返す）。
   // 取得できるまでは安全側＝押せないままにする（ログイン/ログアウト時は AuthPanel がページを読み直す）
@@ -89,6 +114,45 @@ export default function AircraftDbPage() {
     fetch("/api/system").then(r => r.json()).then(d => setOverlayEnabled(d.overlay_enabled === true)).catch(() => {});
   }, [fetchDb]);
 
+  // 画面を離れたら追跡をやめる(取得はサーバーで続く)
+  const followingRef = useRef(false);
+  useEffect(() => () => { followingRef.current = false; }, []);
+
+  /** 取得が終わるまで2秒ごとに進み具合を聞く。遅い回線では数分かかる */
+  const followOnlineJob = useCallback(async () => {
+    if (followingRef.current) return;
+    followingRef.current = true;
+    setFetching(true);
+    try {
+      while (followingRef.current) {
+        const st = await postOnline("fetch-online-status");
+        setFetchProgress(st);
+        if (st.state === "done") {
+          if (st.result) setFetchResult(st.result);
+          await fetchDb();
+          break;
+        }
+        if (st.state === "error") { setFetchError(st.error || "オンライン取得に失敗しました"); break; }
+        if (st.state === "idle") break;
+        await new Promise((r) => setTimeout(r, 2000));
+      }
+    } catch (err) {
+      setFetchError(err instanceof Error ? err.message : "進み具合を確かめられませんでした");
+    } finally {
+      followingRef.current = false;
+      setFetching(false);
+      setFetchProgress(null);
+    }
+  }, [fetchDb]);
+
+  // ページを開き直したとき、取得の途中なら進み具合の表示から続ける
+  useEffect(() => {
+    if (!canMutate) return;
+    postOnline("fetch-online-status")
+      .then((st) => { if (st.state === "running") void followOnlineJob(); })
+      .catch(() => { /* 見られなければ何もしない */ });
+  }, [canMutate, followOnlineJob]);
+
   /**
    * OGN DDB と FlarmNet から JA 登録機を引いて、既存のDBに合流させる。
    * ネット側に値がある項目は手入力でも上書きし、ネット側に無い項目は残す。
@@ -105,23 +169,15 @@ export default function AircraftDbPage() {
         : "") +
       "\n実行しますか？"
     )) return;
-    setFetching(true);
     setFetchResult(null);
     setFetchError(null);
     try {
-      const res = await fetch("/api/aircraft-db", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "fetch-online" }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
-      setFetchResult(data as OnlineResult);
-      await fetchDb();
+      await postOnline("fetch-online");
+      await followOnlineJob();
     } catch (err) {
       setFetchError(err instanceof Error ? err.message : "オンライン取得に失敗しました");
+      setFetching(false);
     }
-    setFetching(false);
   };
 
   const saveRecord = async (record: AircraftRecord) => {
@@ -248,6 +304,28 @@ export default function AircraftDbPage() {
         {saveError && (
           <div className="p-2 mb-3 rounded text-sm" style={{ background: "var(--color-danger-dim)", color: "var(--color-danger)", border: "1px solid var(--color-danger)" }}>
             {saveError}
+          </div>
+        )}
+
+        {fetching && (
+          <div className="mb-3 px-3 py-2 rounded text-sm"
+               style={{ background: "var(--color-bg-tertiary)", color: "var(--color-text-secondary)" }}>
+            <div>
+              OGN DDB と FlarmNet から取得しています
+              {fetchProgress?.elapsedSec !== undefined && <>（{fmtElapsed(fetchProgress.elapsedSec)}経過）</>}。
+              {fetchProgress?.phase === "clock" && " 受信機の時計が合うのを待っています。"}
+              {fetchProgress?.phase === "merge" && " 取り込み中です。"}
+            </div>
+            {fetchProgress?.sources && fetchProgress.phase !== "clock" && (
+              <ul className="text-xs mt-1 space-y-0.5 font-mono tabular-nums">
+                <li>OGN DDB: {fmtSource(fetchProgress.sources.ddb)}</li>
+                <li>FlarmNet: {fmtSource(fetchProgress.sources.flarmnet)}</li>
+              </ul>
+            )}
+            <div className="text-xs mt-1">
+              回線によっては OGN DDB（約5MB）の取得に数分かかります（関宿では約5分）。画面を閉じても取得は続き、
+              もう一度開くと続きから表示します。電源を入れた直後で受信機の時計がまだ合っていないときは、時計が合ってから取りに行きます。
+            </div>
           </div>
         )}
 
@@ -422,4 +500,19 @@ export default function AircraftDbPage() {
         )}
       </div>
   );
+}
+
+
+/** 経過時間を「1分23秒」の形に */
+function fmtElapsed(sec: number): string {
+  const m = Math.floor(sec / 60), s = sec % 60;
+  return m > 0 ? `${m}分${s}秒` : `${s}秒`;
+}
+
+/** 取得の進み具合を「1.2MB 取得・17KB/秒」の形に */
+function fmtSource(p: SourceProgress): string {
+  const mb = (p.bytes / 1024 / 1024).toFixed(p.bytes >= 1024 * 1024 ? 1 : 2);
+  if (p.waitingClock) return `時計が合うのを待っています（${mb}MB）`;
+  if (p.done) return `取得済み（${mb}MB）`;
+  return p.bytesPerSec !== null ? `${mb}MB 取得・${Math.max(1, Math.round(p.bytesPerSec / 1024))}KB/秒` : `${mb}MB 取得`;
 }
