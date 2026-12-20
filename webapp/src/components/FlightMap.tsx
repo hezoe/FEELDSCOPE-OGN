@@ -35,6 +35,7 @@ const COLOR_DANGER = "#d32f2f";   // red
 const COLOR_GROUND = "#888";
 const COLOR_ADSB   = "#1565c0";   // blue for ADS-B
 const COLOR_MODES  = "#222";      // black for Mode-S/C
+const COLOR_APP    = "#7e22ce";   // purple: アプリ送信(SeeYou 等の OGN への位置送信)。ogn.ezoe.net と同じ色
 
 function adsbColor(pos: AircraftPosition): string {
   return pos.adsb_mode === "adsb" ? COLOR_ADSB : COLOR_MODES;
@@ -542,6 +543,8 @@ interface OpenOgnAircraft {
   heading_deg: number;
   ground_speed_ms: number;
   aircraft_type: number | null;
+  /** アプリ送信ならアプリ名(SeeYou 等)。電波で受けた位置は null(古い版のサーバーでは無い) */
+  app?: string | null;
 }
 
 const TRAIL_DURATION_MS = 60_000; // 1 minute trail
@@ -1565,6 +1568,7 @@ export default function FlightMap() {
   // 設定「OpenなOGNを追加」ON のとき /api/open-ogn を5秒ごとにポーリングし、空港中心
   // 50海里の OGN 機を緑グライダーで表示。ローカル受信(aircraftRef)に同一機(hex一致)が
   // 居れば表示しない(=ローカル優先マージ)。表示のみでフライトログ/DB登録には不関与。
+  // アプリ送信(SeeYou 等)は紫で「機体名(アプリ名)」。地上で止まったアプリ送信はサーバーが返さない(v1.4.58)。
   const clearOpenOgn = useCallback(() => {
     const map = mapRef.current;
     for (const [, e] of openOgnRef.current) { drDrop(e); map?.removeLayer(e.marker); }
@@ -1603,13 +1607,17 @@ export default function FlightMap() {
         const latlng = L.latLng(a.latitude, a.longitude);
         // APRS単体では登録番号が無いので、端末の機体DB(OGN DDB/FlarmNet)で補完する
         const dbRec = lookupDbRecord(aircraftDbRef.current, a.device_id);
-        const label = dbRec?.registration || dbRec?.competition_id || hex;
+        const baseLabel = dbRec?.registration || dbRec?.competition_id || hex;
+        // アプリ送信(SeeYou 等)は紫で「機体名(アプリ名)」。地上で止まったものはサーバー側で除外済み(v1.4.58)
+        const app = a.app || null;
+        const label = app ? `${baseLabel}(${app})` : baseLabel;
+        const color = app ? COLOR_APP : COLOR_NORMAL;
         const tipPos = { altitude_m: a.altitude_m ?? 0, ground_speed_ms: a.ground_speed_ms } as unknown as AircraftPosition;
         const lbls = iconLabels(label, tipPos, unitsRef.current);
-        const key = ["openogn", dbRec?.aircraft_type || "", dbRec?.glider_type || "", dbRec?.registration || ""].join("|");
+        const key = ["openogn", color, dbRec?.aircraft_type || "", dbRec?.glider_type || "", dbRec?.registration || ""].join("|");
         let e = openOgnRef.current.get(hex);
         const hdg = e ? headingForDisplay(e, a.heading_deg, a.ground_speed_ms) : a.heading_deg;
-        const build = () => makeAircraftIcon(hdg, COLOR_NORMAL, false, dbRec?.glider_type, false, dbRec?.registration || undefined, undefined, dbRec?.aircraft_type, lbls);
+        const build = () => makeAircraftIcon(hdg, color, false, dbRec?.glider_type, false, dbRec?.registration || undefined, undefined, dbRec?.aircraft_type, lbls);
         if (!e) {
           const marker = L.marker(latlng, { icon: build() }).addTo(map);
           e = { marker, dispHeading: hdg, headingHold: hdg, iconKey: key };
@@ -2761,6 +2769,12 @@ export default function FlightMap() {
                 <span className="inline-block w-2.5 h-2.5 rounded-full" style={{ background: COLOR_MODES }} />
                 <span style={{ color: "var(--color-text-secondary)" }}>Mode-S/C</span>
               </div>
+              {units.openOgn && (
+                <div className="flex items-center gap-2">
+                  <span className="inline-block w-2.5 h-2.5 rounded-full" style={{ background: COLOR_APP }} />
+                  <span style={{ color: "var(--color-text-secondary)" }}>アプリ送信（SeeYou 等）</span>
+                </div>
+              )}
             </div>
           </div>
         </div>

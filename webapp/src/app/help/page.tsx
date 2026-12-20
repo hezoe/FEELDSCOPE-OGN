@@ -196,6 +196,7 @@ function ManualContent() {
         <Section id="map-icon-colors" heading="機体アイコンの色分け">
           <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
             <li><span style={{ color: "#4caf50", fontWeight: 600 }}>緑</span> — 通常飛行中（Open OGN で補った圏外の機体も同じ緑で、見た目では区別しません。ただし航跡は描きません）</li>
+            <li><span style={{ color: "#7e22ce", fontWeight: 600 }}>紫</span> — アプリ送信（Open OGN で受けた、パイロット本人が SeeYou Navigator 等のアプリで有効にした OGN への位置送信。名前は「機体名(アプリ名)」。地上にいるもの＝止まっている・地面から30m未満は出しません）</li>
             <li><span style={{ color: "#ff9800", fontWeight: 600 }}>橙</span> — 低高度・着陸進入中（着陸確定後に緑へ復帰）</li>
             <li><span style={{ color: "#f44336", fontWeight: 600 }}>赤・点滅</span> — パス不足（滑空場に安全に帰還できない高度）</li>
             <li><span style={{ color: "#1565c0", fontWeight: 600 }}>青</span> — ADS-B受信機体（ローカル受信機／Open ADS-B＝adsb.lol の両方）</li>
@@ -488,6 +489,14 @@ function ManualContent() {
                 <li><strong>同じ機体はローカル受信を優先</strong>します（アドレス6桁で判定）。直接受信できている機体はローカル側だけを表示し、圏外の機体だけをネットワークから補います。</li>
                 <li>プライバシー設定を尊重します。ノートラッキング機はネットワーク側から配信されず、匿名機（ランダムID）は取り込み時に除外します。</li>
                 <li>表示は通常の受信機体と<strong>同じ緑のアイコン</strong>で、見た目では区別しません。登録番号は端末の機体データベース（OGN DDB／FlarmNet）で補い、分からなければアドレス6桁を出します。<strong>航跡は描きません</strong>（位置のみ）。</li>
+                <li><strong>アプリ送信は紫</strong>で、名前を「機体名(アプリ名)」（例: JA2468(SeeYou)）と出します。アプリ送信とは、パイロット本人が SeeYou Navigator 等のアプリで有効にした OGN への位置送信（ライブトラッキング）で、FLARM の電波ではなく携帯網から OGN に届く位置です。アプリで送信を設定した場合にだけ届く位置で、FEELDSCOPE がスマートフォン等の位置を取得しているのではありません。</li>
+                <li><strong>地上にいるアプリ送信は出しません</strong>（ogn.ezoe.net と同じ基準）。送信を入れたまま地上に置いた端末や、車で移動中の端末が、機体のように見えるのを防ぐためです。
+                  <ul className="list-[circle] ml-5 mt-1 space-y-1">
+                    <li><strong>止まっている</strong> — 対地速度 5km/h 未満かつ上昇率 0.5m/s 未満。上昇中（山岳波など）なら対地速度が遅くても出します。</li>
+                    <li><strong>地面から30m未満</strong> — 地面の標高は国土地理院の標高データ（約10m間隔）を、受信機がインターネットから取得して使います。標高が分からない場所（日本の外・海・取得に失敗したとき）では、この判定はしません。離陸直後・着陸直前の低空も出ません。</li>
+                  </ul>
+                </li>
+                <li>同じアドレスを電波で受けている間は、電波の位置を優先します。</li>
                 <li>自局の受信品質の確認にも使えます。ネットワークには出ているのに自局で拾えていない機体があれば、アンテナや設置場所を見直す手がかりになります。</li>
               </ul>
             </li>
@@ -850,11 +859,33 @@ const ICON_TABLE: { svg: string; label: string; desc: string }[] = [
 function ReleaseNotesContent() {
   return (
     <>
-      {/* v1.4.57 */}
+      {/* v1.4.58 */}
       <div className="flex items-center gap-3 mb-2">
+        <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.58</span>
+        <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-20</span>
+        <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: "var(--color-accent-light)", color: "var(--color-accent)" }}>最新</span>
+      </div>
+      <p className="text-xs mb-3" style={{ color: "var(--color-text-secondary)" }}>
+        2026-12-20 の関宿で、「OpenなOGN」に JA2468 が久喜市のあたりに出ていました。ogn.ezoe.net には出ていませんでした。
+        正体は、パイロットの SeeYou Navigator の OGN への位置送信で、地上に置かれたまま夜中から1分ごとに送り続けていたものでした。
+        ogn.ezoe.net は「地上にいるアプリ送信は出さない」決まりで隠していましたが、FEELDSCOPE は電波の機体と同じ緑で出していました。
+      </p>
+
+      <Card title="CHG: OpenなOGN のアプリ送信を紫で表示し、地上にいるものは出さない">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>パイロット本人が SeeYou Navigator 等のアプリで有効にした OGN への位置送信（アプリ送信）を、<strong>紫</strong>で「機体名(アプリ名)」（例: JA2468(SeeYou)）と出すようにしました。ogn.ezoe.net と同じ色と書き方です。</li>
+          <li><strong>地上にいるアプリ送信は出しません</strong>（ogn.ezoe.net と同じ基準）。①止まっている（対地速度 5km/h 未満かつ上昇率 0.5m/s 未満。上昇中なら遅くても出す）②地面から30m未満（車・徒歩で移動中。同じ日の昼、JA2468 の端末は久喜の道路を時速13〜39km・高度約10mで動いていました）。</li>
+          <li>地面の標高は、国土地理院の標高データ（約10m間隔）を受信機がインターネットから取得して使います（https・アプリ送信の位置の周りだけ・手元に置くのは約8MBまで）。標高が分からない場所では②の判定はしません。</li>
+          <li>同じアドレスを電波で受けてから90秒の間は、アプリ送信の位置で上書きしないようにしました（電波優先）。</li>
+          <li>地図の凡例に「アプリ送信（SeeYou 等）」を足しました（OpenなOGN が ON のときだけ）。</li>
+          <li>Naviter の独自 ID（NAV で始まるもの）のアプリ送信は、これまでどおり出しません。機内のスマートフォンが別の ID で機体に付いて回り、正体不明の機体に見えるのを防ぐためです。</li>
+        </ul>
+      </Card>
+
+      {/* v1.4.57 */}
+      <div className="flex items-center gap-3 mb-2 mt-6">
         <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.57</span>
         <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-16</span>
-        <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: "var(--color-accent-light)", color: "var(--color-accent)" }}>最新</span>
       </div>
 
       <Card title="FIX: 起動直後に時計が二重に直され、大きく進むことがあった">

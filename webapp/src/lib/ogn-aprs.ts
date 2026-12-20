@@ -14,6 +14,31 @@ const IDLE_MS = 60_000;       // /api/open-ogn への要求が60秒無ければ�
 const RECONNECT_MS = 10_000;  // 切断後の再接続間隔
 const KEEPALIVE_MS = 240_000; // APRS-IS へ 4分ごとに keepalive コメント
 
+// ── アプリ送信(v1.4.58・2026-12-20) ──────────────────────────────
+// パイロット本人が SeeYou Navigator 等のアプリで有効にした OGN への位置送信(ライブトラッキング)。
+// 電波(FLARM 等)ではなく携帯網から OGN に届くので、APRS の宛先コール(dstcall)で見分ける。
+// ogn.ezoe.net(ogn-web server.mjs の INTERNET_DSTCALLS / APP_NAMES)と同じ一覧・同じ名前。
+// 地図では紫で「機体名(アプリ名)」と出し、地上で止まっているものは出さない(ogn.ezoe.net と同じ)。
+// 2026-12-20 関宿: JA2468 の SeeYou(FD7A10)が地上に置かれたまま一晩中送り続け、久喜に機体が
+// いるように見えた(ogn.ezoe.net は ground-still で出していなかった)。
+export const APP_DSTCALLS: Readonly<Record<string, string>> = {
+  OGNAVI: "SeeYou", OGNSKY: "SafeSky", OGAIRM: "Airmate", OGLT24: "LiveTrack24",
+  OGSKYL: "SkyLines", OGCAPT: "Capturs", OGFLYM: "Flymaster", OGNTTN: "TTN",
+};
+// 地上で止まっている = 対地速度 5km/h 未満かつ上昇率 0.5m/s 未満(ogn.ezoe.net の isGroundStill と同じ)。
+// 山岳波で浮かぶグライダーは対地速度が遅くても上昇しているので当たらない。
+const GROUND_STILL_KMH = 5;
+const GROUND_STILL_VS = 0.5;
+// 同じアドレスを電波で受けてからこの間は、アプリ送信の位置で上書きしない(電波優先・ogn.ezoe.net の RF_FRESH_S)
+const RF_FRESH_MS = 90_000;
+// 地面からの高さがこれ未満のアプリ送信も出さない(車・徒歩で地上を移動する端末。ogn.ezoe.net の GROUND_AGL_M)。
+// スマートフォンの GPS 高度の誤差(±10〜20m)と標高データの誤差を見込んで 30m。
+// 2026-12-20 関宿: JA2468 の端末が地上に止まったあと、12時すぎから久喜の道路を時速13〜39km・高度10mで動いた。
+const GROUND_AGL_M = 30;
+
+/** 地面の標高を答える関数(lib/ground-elev.ts の groundElevState)。試験では差し替える */
+export type GroundElevFn = (lat: number, lon: number) => { elev: number } | "pending" | "unknown";
+
 export interface OgnAircraft {
   device_id: string;   // 例 FLRDDA5BA (接頭辞+6hex)
   hex: string;         // 6hex アドレス
@@ -23,6 +48,10 @@ export interface OgnAircraft {
   heading_deg: number;
   ground_speed_ms: number;
   aircraft_type: number | null; // OGN aircraft type code
+  /** アプリ送信ならアプリ名(SeeYou 等)。電波で受けた位置は null */
+  app: string | null;
+  /** 地上で止まっている(対地速度と上昇率が分かり、どちらもほぼ0)。速度が無い位置は false */
+  ground_still: boolean;
   seen_at: number;
 }
 
@@ -40,11 +69,14 @@ let reconnectTimer: NodeJS.Timeout | null = null;
 const CALL = "FSCP" + Math.random().toString(16).slice(2, 6).toUpperCase(); // 読み取り専用の適当なcall
 
 // ── OGN ビーコン解析 ─────────────────────────────────────────────
-function parseBeacon(line: string): OgnAircraft | null {
+export function parseBeacon(line: string, now: number = Date.now()): OgnAircraft | null {
   const gt = line.indexOf(">");
   const colon = line.indexOf(":");
   if (gt < 1 || colon < gt) return null;
   const src = line.slice(0, gt).trim().toUpperCase(); // 例 FLRDDA5BA
+  // 宛先コール(例 OGFLR7・OGNAVI)。版番号が付くことがあるので先頭6文字で照合する
+  const dst = line.slice(gt + 1, colon).split(",")[0].trim().toUpperCase();
+  const app = APP_DSTCALLS[dst.slice(0, 6)] ?? null;
   const body = line.slice(colon + 1);
   // 位置: /HHMMSSh DDMM.mmN /(sym table) DDDMM.mmE <sym>
   const pm = body.match(/^[/@](\d{6})[hz](\d{2})(\d{2}\.\d{2})([NS])(.)(\d{3})(\d{2}\.\d{2})([EW])(.)/);
@@ -60,6 +92,10 @@ function parseBeacon(line: string): OgnAircraft | null {
   // 高度 /A=NNNNNN (feet)
   const am = rest.match(/\/A=(\d{6})/);
   const altFt = am ? parseInt(am[1], 10) : null;
+  // 上昇率 +NNNfpm(1fpm = 0.00508 m/s)
+  const vm = rest.match(/(?:^|\s)([+-]\d+)fpm\b/);
+  const climbMs = vm ? parseInt(vm[1], 10) * 0.00508 : null;
+  const groundStill = cs != null && speedKt * 1.852 < GROUND_STILL_KMH && Math.abs(climbMs ?? 0) < GROUND_STILL_VS;
   // OGN id: 標準 idXXYYYYYY(8桁) と Naviter系(OGNAVI) の id+4桁+6桁(10桁, 例 id042084D1D3) の両対応。
   // 末尾6桁をアドレス、先頭バイトを種別/状態バイトとして扱う。
   const idm = rest.match(/\bid([0-9A-Fa-f]{2,4})([0-9A-Fa-f]{6})\b/);
@@ -82,15 +118,41 @@ function parseBeacon(line: string): OgnAircraft | null {
     heading_deg: course,
     ground_speed_ms: Math.round(speedKt * 0.514444 * 10) / 10,
     aircraft_type: acftType,
-    seen_at: Date.now(),
+    app,
+    ground_still: groundStill,
+    seen_at: now,
   };
+}
+
+/** 受け取った位置を保持する。同じアドレスを電波で受けてから90秒以内は、アプリ送信の位置で上書きしない(電波優先) */
+export function mergeAircraft(into: Map<string, OgnAircraft>, ac: OgnAircraft): void {
+  const cur = into.get(ac.hex);
+  if (ac.app && cur && !cur.app && ac.seen_at - cur.seen_at < RF_FRESH_MS) return;
+  into.set(ac.hex, ac);
+}
+
+/**
+ * 地図に出すか。電波で受けた位置はこれまでどおり出す。アプリ送信は、地上にいる端末が機体に見えないよう
+ * ①地上で止まっている ②地面から30m未満(地上を移動) なら出さない(ogn.ezoe.net の ground-still / ground-agl)。
+ * 地面の標高を取りに行っている間は出さない(5秒後の次の更新で判定)。標高が分からない場所(日本の外・海・
+ * 取得失敗)では②を判定しない(出す側に倒す)。
+ */
+export function isShownOnMap(a: OgnAircraft, groundElev?: GroundElevFn): boolean {
+  if (!a.app) return true;
+  if (a.ground_still) return false;
+  if (groundElev && a.altitude_m != null) {
+    const g = groundElev(a.latitude, a.longitude);
+    if (g === "pending") return false;
+    if (g !== "unknown" && a.altitude_m - g.elev < GROUND_AGL_M) return false;
+  }
+  return true;
 }
 
 function handleLine(line: string) {
   if (!line || line[0] === "#") return; // サーバコメント/keepalive
   try {
     const ac = parseBeacon(line);
-    if (ac) store.set(ac.hex, ac);
+    if (ac) mergeAircraft(store, ac);
   } catch { /* 壊れた行は無視 */ }
 }
 
@@ -169,12 +231,13 @@ export function ensureOgn(lat: number, lon: number): void {
   scheduleIdleCheck();
 }
 
-/** 現在保持している OGN 機(古いものは除外)。 */
-export function getOgnAircraft(): OgnAircraft[] {
+/** 地図に出す OGN 機(古いものと、地上にいるアプリ送信は除外。isShownOnMap)。 */
+export function getOgnAircraft(groundElev?: GroundElevFn): OgnAircraft[] {
   const now = Date.now();
   const out: OgnAircraft[] = [];
   for (const [hex, a] of store) {
     if (now - a.seen_at > STALE_MS) { store.delete(hex); continue; }
+    if (!isShownOnMap(a, groundElev)) continue;
     out.push(a);
   }
   return out;
