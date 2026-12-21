@@ -642,7 +642,7 @@ export default function SettingsPage() {
                 同一ネットワーク上の FlightRadar24 フィーダー等から ADS-B データを取得し、マップに表示します。フライトログには記録されません。
               </p>
 
-              {/* Open ADS-B (public adsb.lol) — 受信機不要のクライアント側取得。認証不要の表示設定 */}
+              {/* Open ADS-B (public adsb.fi) — 受信機不要のクライアント側取得。認証不要の表示設定 */}
               <div className="pt-3" style={{ borderTop: "1px solid var(--color-border)" }}>
                 <label className="flex items-center gap-2 cursor-pointer">
                   <input
@@ -651,10 +651,10 @@ export default function SettingsPage() {
                     onChange={(e) => setOpenAdsb(e.target.checked)}
                     className="w-4 h-4"
                   />
-                  <span className="text-sm font-medium">OpenなADS-Bを追加（adsb.lol）</span>
+                  <span className="text-sm font-medium">OpenなADS-Bを追加（adsb.fi）</span>
                 </label>
                 <p className="text-xs mt-1" style={{ color: "var(--color-text-secondary)" }}>
-                  受信機がなくても、公開の adsb.lol から空港周辺（半径20海里）の ADS-B 機を取得して青色で表示します。ONにすると受信を開始します。フライトログには記録されません。<strong>この設定は機体（受信機）ごとに保存</strong>され、別のブラウザやURLで開いても維持されます。
+                  受信機がなくても、公開の <a href="https://adsb.fi" target="_blank" rel="noopener noreferrer" className="underline">adsb.fi</a>（個人・非商用の無料データ）から空港周辺（半径20海里）の ADS-B 機（青）と、MLAT などで位置を計算した機体（黒）を取得して表示します。ONにすると受信を開始します。フライトログには記録されません。<strong>この設定は機体（受信機）ごとに保存</strong>され、別のブラウザやURLで開いても維持されます。
                 </p>
               </div>
 

@@ -514,7 +514,7 @@ interface TrackedAircraft extends SmoothMarkerRec {
   adsb?: boolean;
 }
 
-/** /api/open-adsb (公開 adsb.lol) が返す1機ぶん */
+/** /api/open-adsb (公開 adsb.fi) が返す1機ぶん */
 interface OpenAdsbAircraft {
   device_id: string;
   hex: string;
@@ -882,7 +882,7 @@ export default function FlightMap() {
   }, []);
   const pendingAutoRegister = useRef<Set<string>>(new Set());
 
-  // Open ADS-B (公開 adsb.lol) の独立レイヤ。MQTT の aircraft_adsb とは別管理。
+  // Open ADS-B (公開 adsb.fi) の独立レイヤ。MQTT の aircraft_adsb とは別管理。
   const openAdsbRef = useRef<Map<string, SmoothMarkerRec & { trail: L.Polyline }>>(new Map());
 
   // RND(ランダムID)機の匿名クラスタ。device_id ではなく場所(小数3桁≒100m)キーで集約。
@@ -1490,9 +1490,9 @@ export default function FlightMap() {
     return () => { client.end(); clientRef.current = null; };
   }, [handlePosition, handleAircraftList]);
 
-  // ── Open ADS-B (公開 adsb.lol) レイヤ ──
+  // ── Open ADS-B (公開 adsb.fi) レイヤ ──
   // 設定「OpenなADS-Bを追加」ON のとき /api/open-adsb を5秒ごとにポーリングし、
-  // 受信機不要で空港周辺(半径250nm)の ADS-B 機を青色で表示する。MQTT の
+  // 受信機不要で空港周辺(半径20海里)の機体を表示する(ADS-B=青・MLAT 等=黒。ogn.ezoe.net と同じ)。MQTT の
   // ローカル ADS-B(aircraft_adsb) とは独立管理で、同一機(device_id)が MQTT 側に
   // 居れば重複表示しない(MQTT を優先)。フライトログには関与しない(表示のみ)。
   const clearOpenAdsb = useCallback(() => {
@@ -1505,6 +1505,10 @@ export default function FlightMap() {
     if (!mapReady) return;
     if (!units.openAdsb) { clearOpenAdsb(); return; }
     let stopped = false;
+    // adsb.fi の利用条件: 名前とホームページへのリンクを載せる(表示中だけ地図右下の出典に出す)
+    const attrCtl = mapRef.current?.attributionControl;
+    const attr = "ADS-B: <a href='https://adsb.fi' target='_blank' rel='noopener'>adsb.fi</a>";
+    attrCtl?.addAttribution(attr);
     const lat = units.airfield.latitude;
     const lon = units.airfield.longitude;
 
@@ -1537,16 +1541,18 @@ export default function FlightMap() {
         const label = a.flight || a.reg || (a.hex ? a.hex.toUpperCase() : a.device_id);
         const tipPos = { altitude_m: a.altitude_m, ground_speed_ms: a.ground_speed_ms, adsb_mode: a.adsb_mode } as unknown as AircraftPosition;
         const lbls = iconLabels(label, tipPos, unitsRef.current);
-        const key = ["openadsb", a.reg || ""].join("|");
+        const color = a.adsb_mode === "adsb" ? COLOR_ADSB : COLOR_MODES;
+        const key = ["openadsb", a.reg || "", a.adsb_mode].join("|");   // ADS-B↔MLAT が切り替わったら作り直す
         let e = openAdsbRef.current.get(a.device_id);
         const hdg = e ? headingForDisplay(e, a.heading_deg, a.ground_speed_ms) : a.heading_deg;
-        const build = () => makeAircraftIcon(hdg, COLOR_ADSB, false, undefined, true, a.reg || undefined, undefined, undefined, lbls);
+        const build = () => makeAircraftIcon(hdg, color, false, undefined, true, a.reg || undefined, undefined, undefined, lbls);
         if (!e) {
           const marker = L.marker(latlng, { icon: build() }).addTo(map);
-          const trail = L.polyline([], { color: COLOR_ADSB, weight: 2, opacity: 0.5, dashArray: "4,3" }).addTo(map);
+          const trail = L.polyline([], { color, weight: 2, opacity: 0.5, dashArray: "4,3" }).addTo(map);
           e = { marker, trail, dispHeading: hdg, headingHold: hdg, iconKey: key };
           openAdsbRef.current.set(a.device_id, e);
         } else {
+          if (e.iconKey !== key) e.trail.setStyle({ color });
           applyIconSmooth(e, key, hdg, lbls.top, lbls.bot, build);
         }
         drSetFix(e, a.latitude, a.longitude, a.ground_speed_ms, a.heading_deg);
@@ -1561,7 +1567,7 @@ export default function FlightMap() {
 
     pollOpenAdsb();
     const iv = setInterval(pollOpenAdsb, 5000);
-    return () => { stopped = true; clearInterval(iv); clearOpenAdsb(); };
+    return () => { stopped = true; clearInterval(iv); clearOpenAdsb(); attrCtl?.removeAttribution(attr); };
   }, [units.openAdsb, units.airfield.latitude, units.airfield.longitude, mapReady, clearOpenAdsb]);
 
   // ── Open OGN (ogn.ezoe.net) レイヤ ──
@@ -2767,7 +2773,7 @@ export default function FlightMap() {
               </div>
               <div className="flex items-center gap-2">
                 <span className="inline-block w-2.5 h-2.5 rounded-full" style={{ background: COLOR_MODES }} />
-                <span style={{ color: "var(--color-text-secondary)" }}>Mode-S/C</span>
+                <span style={{ color: "var(--color-text-secondary)" }}>MLAT・Mode-S/C</span>
               </div>
               {units.openOgn && (
                 <div className="flex items-center gap-2">

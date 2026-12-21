@@ -2,36 +2,41 @@ import { NextRequest, NextResponse } from "next/server";
 import net from "node:net";
 import https from "node:https";
 
-// 日本→adsb.lol(欧州ホスト)は RTT≈290ms あり、Node 既定の Happy Eyeballs
+// 日本→欧州のデータ元(導入時は adsb.lol)は RTT≈290ms あり、Node 既定の Happy Eyeballs
 // 試行タイムアウト(250ms)より長いため、既定のままでは TCP 接続が SYN-ACK 到着前に
 // 毎回打ち切られ ETIMEDOUT になる(2026-09-23 滝川で実証)。プロセス全体で試行猶予を
 // 2秒に延ばす(機体DBオンライン取得など他の外向き fetch も同様に救われる)。
 // 注: Next.js が差し替える fetch(同梱undici)はこの既定値を尊重しないため、
-// adsb.lol への取得自体は下の getJsonV4(node:https + IPv4直行)で行う。
+// 取得自体は下の getJsonV4(node:https + IPv4直行)で行う。
 if (typeof net.setDefaultAutoSelectFamilyAttemptTimeout === "function") {
   net.setDefaultAutoSelectFamilyAttemptTimeout(2000);
 }
 
-// Open ADS-B: 公開の adsb.lol から空港周辺(半径250nm)の ADS-B 機を取得する。
+// Open ADS-B: 公開の adsb.fi から空港周辺(半径20海里)の ADS-B 機を取得する。
 // 受信機やローカルの tar1090 は不要。設定画面の「OpenなADS-Bを追加」ON のとき
 // フロント(FlightMap)がこのエンドポイントをポーリングし、受信機不要で表示する。
 //
-// - サーバ側で1回だけ adsb.lol を叩き(=多クライアントで共有)、短時間キャッシュ。
+// - サーバ側で1回だけ adsb.fi を叩き(=多クライアントで共有)、短時間キャッシュ。
 // - 直近10分の位置を hex 単位でメモリ保持して航跡(trail)を返す。
 // - フライトログには記録しない(表示のみ・OGN/FLARM とは別系統)。
-// データ元: adsb.lol (ODbL, 非商用・要 attribution)。
+// データ元: adsb.fi オープンデータ(個人・非商用、adsb.fi の名前とホームページへのリンク必須、1秒1回まで。
+// 429 などの失敗も回数に入る)。https://github.com/adsbfi/opendata
+// 2026-12-21 に adsb.lol から変更: adsb.lol は IP ごとに1日500回までになり、8秒ごとの取得では約67分で尽きる
+// (ogn.ezoe.net は 2026-11-20 に同じ理由で adsb.fi へ変更済み)。応答は同じ readsb 形式(ac 配列)。
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 
-// 空港からの表示半径。マイル=海里で運用するため 20マイル = 20海里(adsb.lol の point 半径単位=海里)。
+// 空港からの表示半径。マイル=海里で運用するため 20マイル = 20海里(adsb.fi の dist の単位=海里)。
 const RADIUS_NM = 20;
-const CACHE_MS = 8_000;      // adsb.lol 再取得の最短間隔(サーバ側共有キャッシュ)
+const CACHE_MS = 8_000;      // 再取得の間隔(サーバ側共有キャッシュ)
+const MIN_GAP_MS = 1_200;    // 中心が変わって取り直すときも、adsb.fi の上限(1秒1回)を守る
+const BACKOFF_MS = 60_000;   // 429(回数制限)が返ったら1分休む
 const TRAIL_MS = 600_000;    // 航跡保持 = 過去10分
 const STALE_MS = 60_000;     // 直近60秒 受信の無い機体は返さない
 const UA = "FEELDSCOPE Open ADS-B (+https://github.com/hezoe/FEELDSCOPE-OGN)";
 
-interface AdsbLolAircraft {
+interface AdsbFiAircraft {
   hex?: string;
   flight?: string;
   r?: string;
@@ -45,6 +50,7 @@ interface AdsbLolAircraft {
   true_heading?: number;
   mag_heading?: number;
   seen_pos?: number;
+  type?: string;   // 受信種別: adsb_icao / mlat / tisb_* / adsr_* …(機種は t)
 }
 
 interface OpenAdsbRecord {
@@ -58,6 +64,7 @@ interface OpenAdsbRecord {
     altitude_m: number;
     heading_deg: number;
     ground_speed_ms: number;
+    mode: "adsb" | "modes";
     seen_at: number;
   };
   trail: [number, number, number][]; // [tMs, lat, lon]
@@ -65,14 +72,21 @@ interface OpenAdsbRecord {
 
 // モジュールスコープの共有状態(同一 Node プロセス内で全リクエスト共有)
 const store = new Map<string, OpenAdsbRecord>();
-let lastPoll = 0;      // 最後に adsb.lol 取得が「成功」した時刻
+let lastPoll = 0;      // 最後に取得が「成功」した時刻
 let lastAttempt = 0;   // 最後に取得を「試みた」時刻(失敗時の再試行間隔もこれで間引く)
 let lastError: string | null = null; // 直近の取得失敗理由(成功でクリア)。診断用にAPI応答へ出す
 let lastErrorAt = 0;
+let pauseUntil = 0;    // 429 を受けたあと、この時刻までは取得しない
 let lastCenterKey = "";
 let inflight: Promise<void> | null = null;
 
-function altMeters(ac: AdsbLolAircraft): number {
+// 色分けは ogn.ezoe.net と同じ規則: 機体が自分の位置を送信(ADS-B・ADS-R)=青 / MLAT・TIS-B など=黒
+function modeOf(ac: AdsbFiAircraft): "adsb" | "modes" {
+  const s = typeof ac.type === "string" ? ac.type : "";
+  return s.startsWith("adsb") || s.startsWith("adsr") ? "adsb" : "modes";
+}
+
+function altMeters(ac: AdsbFiAircraft): number {
   const a = ac.alt_baro ?? ac.alt_geom;
   if (a === "ground") return 0;
   if (a == null) return 0;
@@ -81,7 +95,7 @@ function altMeters(ac: AdsbLolAircraft): number {
 }
 
 /**
- * adsb.lol を node:https + IPv4 直行で叩いて JSON を返す。
+ * データ元を node:https + IPv4 直行で叩いて JSON を返す。
  * Next.js の fetch(同梱undici)は Happy Eyeballs の試行打ち切りで本環境
  * (日本→欧州 RTT≈290ms・DNS遅延あり)では接続に失敗し続けるため使わない
  * (2026-09-23 滝川で node:https family:4 の成功を実証)。
@@ -107,17 +121,18 @@ function getJsonV4(url: string, timeoutMs: number): Promise<{ status: number; js
   });
 }
 
-async function pollAdsbLol(lat: number, lon: number): Promise<void> {
-  const url = `https://api.adsb.lol/v2/point/${lat}/${lon}/${RADIUS_NM}`;
-  let list: AdsbLolAircraft[] = [];
+async function pollAdsbFi(lat: number, lon: number): Promise<void> {
+  const url = `https://opendata.adsb.fi/api/v3/lat/${lat.toFixed(4)}/lon/${lon.toFixed(4)}/dist/${RADIUS_NM}`;
+  let list: AdsbFiAircraft[] = [];
   try {
     const { status, json } = await getJsonV4(url, 12_000);
     if (status !== 200) {
-      lastError = `HTTP ${status}`; // 429=adsb.lol側レート制限 等
+      lastError = status === 429 ? "HTTP 429（adsb.fi の回数制限。1分休んで再開します）" : `HTTP ${status}`;
       lastErrorAt = Date.now();
+      if (status === 429) pauseUntil = Date.now() + BACKOFF_MS;
       return; // 失敗時は既存キャッシュを維持(lastPollは成功時のみ更新)
     }
-    const d = json as { ac?: AdsbLolAircraft[] };
+    const d = json as { ac?: AdsbFiAircraft[] };
     if (Array.isArray(d?.ac)) list = d.ac;
     lastError = null;
   } catch (e) {
@@ -145,6 +160,7 @@ async function pollAdsbLol(lat: number, lon: number): Promise<void> {
       altitude_m: altMeters(ac),
       heading_deg: track,
       ground_speed_ms: ac.gs != null ? Math.round(ac.gs * 0.514444 * 10) / 10 : 0, // kt -> m/s
+      mode: modeOf(ac),
       seen_at: now,
     };
     const t = rec.trail;
@@ -172,13 +188,14 @@ export async function GET(req: NextRequest) {
 
   const now = Date.now();
   const centerKey = `${lat.toFixed(2)},${lon.toFixed(2)}`;
-  // 中心が変わったら即時再取得。それ以外は「試行」間隔で間引く(失敗が続いても
-  // リクエスト毎に叩き直さない=レート制限を悪化させない)。
-  if (centerKey !== lastCenterKey || now - lastAttempt > CACHE_MS) {
+  // 中心が変わったら(1秒1回の範囲で)すぐ再取得。それ以外は「試行」間隔で間引く(失敗が続いても
+  // リクエスト毎に叩き直さない=レート制限を悪化させない)。429 のあとは休む。
+  const gap = centerKey !== lastCenterKey ? MIN_GAP_MS : CACHE_MS;
+  if (now >= pauseUntil && now - lastAttempt > gap) {
     lastCenterKey = centerKey;
     lastAttempt = now;
     if (!inflight) {
-      inflight = pollAdsbLol(lat, lon).finally(() => { inflight = null; });
+      inflight = pollAdsbFi(lat, lon).finally(() => { inflight = null; });
     }
     try { await inflight; } catch { /* ignore */ }
   }
@@ -198,7 +215,7 @@ export async function GET(req: NextRequest) {
       altitude_m: l.altitude_m,
       heading_deg: l.heading_deg,
       ground_speed_ms: l.ground_speed_ms,
-      adsb_mode: "adsb" as const,
+      adsb_mode: l.mode,
       trail: rec.trail.filter((p) => Date.now() - p[0] <= TRAIL_MS).map((p) => [p[1], p[2]] as [number, number]),
     });
   }

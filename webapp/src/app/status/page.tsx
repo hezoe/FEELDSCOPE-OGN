@@ -308,17 +308,17 @@ export default function StatusPage() {
             「設定したつもりでも受信できていない」状態はここで分かります。
           </p>
           <div className="space-y-2">
-            {/* Open ADS-B (adsb.lol) */}
+            {/* Open ADS-B (adsb.fi) */}
             {(() => {
               if (!units.openAdsb) {
-                return <Stat label="Open ADS-B（adsb.lol）" value="無効（設定でOFF）" />;
+                return <Stat label="Open ADS-B（adsb.fi）" value="無効（設定でOFF）" />;
               }
               const p = openAdsbProbe;
               const ok = isFresh(p?.last_poll, 60_000);
               return (
                 <>
                   <Stat
-                    label="Open ADS-B（adsb.lol）"
+                    label="Open ADS-B（adsb.fi）"
                     value={p === undefined ? "確認中…" : ok ? `受信OK（${p?.count ?? 0}機）` : "取得できていません"}
                     accent={p === undefined ? undefined : ok ? "success" : "danger"}
                   />

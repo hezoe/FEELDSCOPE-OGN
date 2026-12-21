@@ -199,8 +199,8 @@ function ManualContent() {
             <li><span style={{ color: "#7e22ce", fontWeight: 600 }}>紫</span> — アプリ送信（Open OGN で受けた、パイロット本人が SeeYou Navigator 等のアプリで有効にした OGN への位置送信。名前は「機体名(アプリ名)」。地上にいるもの＝止まっている・地面から30m未満は出しません）</li>
             <li><span style={{ color: "#ff9800", fontWeight: 600 }}>橙</span> — 低高度・着陸進入中（着陸確定後に緑へ復帰）</li>
             <li><span style={{ color: "#f44336", fontWeight: 600 }}>赤・点滅</span> — パス不足（滑空場に安全に帰還できない高度）</li>
-            <li><span style={{ color: "#1565c0", fontWeight: 600 }}>青</span> — ADS-B受信機体（ローカル受信機／Open ADS-B＝adsb.lol の両方）</li>
-            <li><span style={{ color: "#222", fontWeight: 600 }}>黒</span> — Mode-S/Mode-C機体</li>
+            <li><span style={{ color: "#1565c0", fontWeight: 600 }}>青</span> — ADS-B（機体が自分の位置を送信）の機体（ローカル受信機／Open ADS-B＝adsb.fi の両方）</li>
+            <li><span style={{ color: "#222", fontWeight: 600 }}>黒</span> — MLAT（複数の地上局の受信時刻の差から位置を計算）の機体・Mode-S/Mode-C機体。ogn.ezoe.net と同じ塗り分けです</li>
             <li><span style={{ color: "#777", fontWeight: 600 }}>灰「?」</span> — 匿名機（ランダムID／EPRA。追跡不可のため位置のみを集約表示）</li>
           </ul>
         </Section>
@@ -375,7 +375,7 @@ function ManualContent() {
         <Section id="status-open-sources" heading="Open データ源（外部API受信状態）">
           <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
             <li>設定でONにした外部データ源が<strong>実際に受信できているか</strong>を表示します。「設定したつもりでも受信できていない」状態の発見用です。</li>
-            <li><strong>Open ADS-B（adsb.lol）</strong> — 最終取得成功の時刻と表示機数。取得できていない場合は<strong>直近の失敗理由</strong>（接続タイムアウト・レート制限等）を表示します。</li>
+            <li><strong>Open ADS-B（adsb.fi）</strong> — 最終取得成功の時刻と表示機数。取得できていない場合は<strong>直近の失敗理由</strong>（接続タイムアウト・レート制限等）を表示します。</li>
             <li><strong>Open OGN（aprs.glidernet.org）</strong> — APRS-IS への接続状態と受信機数。マップを表示している間に自動接続されます（この画面からは接続を開始しません）。</li>
             <li>OFFのデータ源はグレーで「無効」と表示します。</li>
           </ul>
@@ -477,7 +477,7 @@ function ManualContent() {
             以下の2つは<strong>受信機を持たない端末でも使える追加表示</strong>です。インターネット接続が必要で、どちらも<strong>フライトログには記録しません</strong>（地図の表示だけに使います）。管理者ログインなしで切り替えられます。
           </p>
           <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
-            <li><strong>OpenなADS-Bを追加（adsb.lol）</strong>（ブラウザ） — 公開データ <code>adsb.lol</code> から<strong>滑空場中心・半径20海里</strong>の ADS-B / Mode-S 機を取得して<span style={{ color: "#1565c0", fontWeight: 600 }}>青</span>で表示します。ADS-B受信機や tar1090 は不要です。5秒ごとに更新し、過去10分の航跡も描きます。
+            <li><strong>OpenなADS-Bを追加（adsb.fi）</strong>（ブラウザ） — 公開データ <a href="https://adsb.fi" target="_blank" rel="noopener noreferrer" className="underline">adsb.fi</a>（個人・非商用の無料データ）から<strong>滑空場中心・半径20海里</strong>の機体を取得し、ADS-B は<span style={{ color: "#1565c0", fontWeight: 600 }}>青</span>、MLAT などで位置を計算した機体は<span style={{ color: "#222", fontWeight: 600 }}>黒</span>で表示します。ADS-B受信機や tar1090 は不要です。5秒ごとに更新し、過去10分の航跡も描きます。
               <ul className="list-[circle] ml-5 mt-1 space-y-1">
                 <li>ローカル受信（上の「ADS-B 受信を有効にする」）と<strong>同じ機体は二重に表示しません</strong>。ローカル受信側を優先します。</li>
                 <li>トランスポンダ付きのグライダーなど、<strong>FLARM（OGN）でも見えている機体</strong>は、ICAO アドレスが同じなら ADS-B 側を出しません（v1.4.31 から。以前は同じ機体が2機に見えました）。</li>
@@ -852,18 +852,40 @@ const ICON_TABLE: { svg: string; label: string; desc: string }[] = [
   { svg: `<svg width="24" height="24" viewBox="-15 -15 30 30"><circle cx="0" cy="-6" r="3" fill="#4caf50" stroke="rgba(0,0,0,.4)" stroke-width=".5"/><line x1="0" y1="-3" x2="0" y2="5" stroke="#4caf50" stroke-width="2" stroke-linecap="round"/><line x1="-7" y1="-1" x2="7" y2="-1" stroke="#4caf50" stroke-width="1.5" stroke-linecap="round"/><line x1="0" y1="5" x2="-5" y2="11" stroke="#4caf50" stroke-width="1.5" stroke-linecap="round"/><line x1="0" y1="5" x2="5" y2="11" stroke="#4caf50" stroke-width="1.5" stroke-linecap="round"/></svg>`, label: "スカイダイバー", desc: "" },
   { svg: `<svg width="24" height="24" viewBox="-15 -15 30 30"><ellipse cx="0" cy="-3" rx="8" ry="10" fill="#4caf50" stroke="rgba(0,0,0,.4)" stroke-width=".5"/><line x1="-3" y1="7" x2="-2" y2="10" stroke="#4caf50" stroke-width=".7"/><line x1="3" y1="7" x2="2" y2="10" stroke="#4caf50" stroke-width=".7"/><rect x="-3" y="10" width="6" height="4" rx="1" fill="#4caf50" stroke="rgba(0,0,0,.4)" stroke-width=".4"/></svg>`, label: "バルーン", desc: "" },
   { svg: `<svg width="24" height="24" viewBox="-15 -15 30 30"><path d="M-0.59,-11.66 L-0.81,-4.07 L-5.98,-6.98 L-5.44,-8.27 L-5.39,-9.94 L-5.98,-11.4 L-7.33,-12.63 L-8.73,-13.12 L-10.34,-13.01 L-11.69,-12.31 L-12.77,-11.02 L-13.15,-9.89 L-13.09,-8.27 L-11.75,-6.17 L-9.75,-5.31 L-8.46,-5.36 L-6.95,-5.95 L-2.37,-2.51 L-2.48,2.61 L-6.68,6.22 L-8.08,5.47 L-10.02,5.36 L-11.75,6.17 L-12.93,7.79 L-13.2,9.4 L-12.72,11.13 L-11.64,12.36 L-9.86,13.12 L-7.87,12.9 L-6.14,11.61 L-5.33,9.46 L-5.76,7.35 L-0.97,3.74 L1.51,3.8 L5.98,6.98 L5.39,8.65 L5.5,10.32 L6.2,11.66 L7.76,12.85 L10.34,13.01 L11.8,12.26 L12.66,11.23 L13.15,9.99 L13.15,8.43 L12.55,7.03 L11.75,6.17 L9.7,5.31 L8.51,5.36 L6.95,5.95 L2.86,2.61 L2.86,-2.45 L7.33,-5.74 L9.81,-5.31 L12.12,-6.49 L13.2,-8.76 L13.04,-10.43 L12.23,-11.83 L11.31,-12.58 L9.81,-13.12 L7.33,-12.63 L6.09,-11.5 L5.39,-9.78 L5.5,-8.16 L6.2,-6.6 L1.24,-4.07 L1.08,-11.66 C0.8,-12.9 -0.3,-12.9 -0.59,-11.66 Z" fill="#4caf50" stroke="rgba(0,0,0,.5)" stroke-width=".6" stroke-linejoin="round"/></svg>`, label: "UAV / ドローン", desc: "" },
-  { svg: `<svg width="24" height="24" viewBox="-12 -12 24 24"><path d="M0,-10 L1.5,-4 L8,-1 L8,0.5 L1.5,1.5 L1,6 L3.5,7.5 L3.5,8.5 L-3.5,8.5 L-3.5,7.5 L-1,6 L-1.5,1.5 L-8,0.5 L-8,-1 L-1.5,-4Z" fill="#1565c0" stroke="rgba(255,255,255,.5)" stroke-width=".5"/></svg>`, label: "ADS-B（青） / Mode-S/C（黒）", desc: "tar1090経由のADS-B機体" },
+  { svg: `<svg width="24" height="24" viewBox="-12 -12 24 24"><path d="M0,-10 L1.5,-4 L8,-1 L8,0.5 L1.5,1.5 L1,6 L3.5,7.5 L3.5,8.5 L-3.5,8.5 L-3.5,7.5 L-1,6 L-1.5,1.5 L-8,0.5 L-8,-1 L-1.5,-4Z" fill="#1565c0" stroke="rgba(255,255,255,.5)" stroke-width=".5"/></svg>`, label: "ADS-B（青） / MLAT・Mode-S/C（黒）", desc: "tar1090経由のADS-B機体" },
   { svg: `<svg width="24" height="24" viewBox="-11 -11 22 22"><path d="M0,-9 L4,8 L0,5 L-4,8 Z" fill="#00b894" stroke="rgba(0,0,0,.5)" stroke-width="0.7"/><line x1="-3" y1="-2" x2="3" y2="-2" stroke="#00b894" stroke-width="1.2"/><line x1="-5" y1="-5" x2="5" y2="-5" stroke="#00b894" stroke-width="1.2"/></svg>`, label: "OGN受信機（アンテナ）", desc: "OGN設定の緯度経度に表示。緑=稼働中、グレー=停止" },
 ];
 
 function ReleaseNotesContent() {
   return (
     <>
-      {/* v1.4.58 */}
+      {/* v1.4.59 */}
       <div className="flex items-center gap-3 mb-2">
+        <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.59</span>
+        <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-21</span>
+        <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: "var(--color-accent-light)", color: "var(--color-accent)" }}>最新</span>
+      </div>
+
+      <Card title="CHG: OpenなADS-B のデータ元を adsb.fi に変更">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>「OpenなADS-B」のデータ元を、adsb.lol から <a href="https://adsb.fi" target="_blank" rel="noopener noreferrer" className="underline">adsb.fi</a>（個人・非商用の無料データ）に変えました。adsb.lol は<strong>1日500回まで</strong>の制限が付き、8秒ごとに取得する FEELDSCOPE では、計算上<strong>1日約67分で上限に達して更新が止まる</strong>ためです。adsb.fi に1日の回数の上限はありません。ogn.ezoe.net と同じデータ元です。</li>
+          <li>設定のやり直しは要りません。「OpenなADS-Bを追加」を ON にしていた受信機は、更新するとそのまま adsb.fi から取得します。範囲（滑空場から半径20海里）と更新の間隔も同じです。</li>
+          <li>回数制限のエラーが返ったときは、1分休んで自動で再開します。理由はステータス画面の「Open ADS-B（adsb.fi）」に出ます。</li>
+          <li>表示中は、地図の右下の出典に adsb.fi へのリンクが出ます（adsb.fi の利用条件です）。</li>
+        </ul>
+      </Card>
+
+      <Card title="CHG: OpenなADS-B の MLAT の機体を黒で表示">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>これまですべて青で出していた OpenなADS-B の機体を、ogn.ezoe.net と同じ塗り分けにしました。機体が自分の位置を送信している <strong>ADS-B は<span style={{ color: "#1565c0", fontWeight: 600 }}>青</span></strong>、複数の地上局の受信時刻の差から位置を計算した <strong>MLAT などは<span style={{ color: "#222", fontWeight: 600 }}>黒</span></strong>です。航跡も同じ色になります。</li>
+          <li>地図の凡例の「Mode-S/C」を「MLAT・Mode-S/C」に変えました。</li>
+        </ul>
+      </Card>
+
+      {/* v1.4.58 */}
+      <div className="flex items-center gap-3 mb-2 mt-6">
         <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.58</span>
         <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-20</span>
-        <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: "var(--color-accent-light)", color: "var(--color-accent)" }}>最新</span>
       </div>
       <p className="text-xs mb-3" style={{ color: "var(--color-text-secondary)" }}>
         2026-12-20 の関宿で、「OpenなOGN」に JA2468 が久喜市のあたりに出ていました。ogn.ezoe.net には出ていませんでした。

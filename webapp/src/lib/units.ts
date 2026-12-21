@@ -74,7 +74,7 @@ export interface UnitPreferences {
   mapSource: MapSource;
   airfield: AirfieldConfig;
   adsb: AdsbConfig;
-  /** Open ADS-B: 公開の adsb.lol から空港周辺(半径250nm)の ADS-B を取得して表示する(既定OFF) */
+  /** Open ADS-B: 公開の adsb.fi から空港周辺(半径20海里)の ADS-B を取得して表示する(既定OFF) */
   openAdsb: boolean;
   /** Open OGN: OGNネットワーク(APRS-IS/aprs.glidernet.org)へ直結し空港周辺(半径50海里)の OGN 機を取得しローカルとマージ(既定OFF) */
   openOgn: boolean;
