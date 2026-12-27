@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { assertHttpUrl, assertReceiverId, isSafeServiceName, run, runShell } from "@/lib/run";
-import { readFile, writeFile } from "fs/promises";
+import { open, readFile, rename, unlink, writeFile } from "fs/promises";
 import { existsSync } from "fs";
 import { getAuthContext, isAuthorizedToMutate } from "@/lib/auth";
 import { HOST_LOCKED_MESSAGE, isHostLocked } from "@/lib/host-guard";
@@ -172,7 +172,23 @@ async function loadAdsbConfig(): Promise<AdsbSavedConfig> {
 }
 
 async function saveAdsbConfig(config: AdsbSavedConfig): Promise<void> {
-  await writeFile(ADSB_CONFIG_PATH, JSON.stringify(config, null, 2));
+  // 仮のファイルに書いてディスクまで書き終えてから名前を差し替える。そのまま上書きすると、
+  // 書いた直後に電源が切れたとき中身が 0 で埋まる(2026-12-28 Nagano1 で 12-21 の保存が全部 \0 だった)。
+  // 読めないと画面は ADS-B を「無効」と表示する(取り込み自体は systemd の設定で動き続ける)
+  const tmp = `${ADSB_CONFIG_PATH}.tmp`;
+  const fh = await open(tmp, "w");
+  try {
+    await fh.writeFile(JSON.stringify(config, null, 2));
+    await fh.sync();
+  } finally {
+    await fh.close();
+  }
+  try {
+    await rename(tmp, ADSB_CONFIG_PATH);
+  } catch (e) {
+    await unlink(tmp).catch(() => {});
+    throw e;
+  }
   await persistFiles(ADSB_CONFIG_PATH);
 }
 

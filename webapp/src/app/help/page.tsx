@@ -471,6 +471,7 @@ function ManualContent() {
             <li><strong>ADS-B 受信を有効にする</strong>チェックボックス（ブラウザ + サーバ） — adsb-pollerサービスのON/OFF</li>
             <li><strong>tar1090 / dump1090 URL</strong>（ブラウザ + サーバ） — aircraft.jsonエンドポイント。デフォルト: <code>http://fr24.local/tar1090/data/aircraft.json</code>。<code>http://</code> か <code>https://</code> で始まる必要があり、空白・引用符・改行などを含むURLは保存できません</li>
             <li><strong>ポーリング間隔（秒）</strong>（ブラウザ + サーバ） — 1〜30秒</li>
+            <li><strong>同じ受信機に ADS-B のドングルを挿す場合</strong> — 解読ソフト（readsb と tar1090）を受信機に入れ、URL を <code>http://127.0.0.1:8080/tar1090/data/aircraft.json</code> にします。80番は FEELDSCOPE が使うので、tar1090 の Web サーバー（lighttpd）は <strong>8080番</strong>などにします。readsb はシリアルで ADS-B 用のドングルを指定し（<code>--device 00001090</code> など）、OGN 側も「RF（無線）基本設定」の DeviceSerial で FLARM 用を指定します。FEELDSCOPE の更新は readsb・tar1090・lighttpd に触れないので、更新しても ADS-B の受信は続きます。</li>
           </ul>
 
           <p className="text-sm mt-3 mb-1" style={{ color: "var(--color-text-secondary)" }}>
@@ -667,6 +668,7 @@ function ManualContent() {
             <li><strong>FreqCorr（ppm）</strong> — RTL-SDRドングルの水晶誤差補正（R820T系は通常 40〜80 ppm、0でも実用上問題なし）</li>
             <li><strong>HTTPポート</strong> — 受信機ステータスHTTPサーバのポート（デフォルト 8082）</li>
             <li><strong>Bias-T 電源供給</strong>チェックボックス — アンテナ用LNAなどへの電源供給</li>
+            <li><strong>使う RTL-SDR の指定（DeviceSerial）</strong> — 画面にはありません。1台の受信機に RTL-SDR を2本挿す（例: FLARM 用と ADS-B 用）ときは、<code>/boot/rtlsdr-ogn.conf</code> の <code>RF:</code> の中に <code>DeviceSerial = &quot;00000001&quot;;</code> のように FLARM 用のシリアルを書きます（2本のシリアルが同じなら、先に片方を <code>rtl_eeprom -s</code> で書き換えます）。USB の番号は起動のたびに入れ替わることがあるので、番号ではなくシリアルで指定します。この画面で保存しても消えません（v1.4.60 から）。</li>
           </ul>
           <div className="mt-2 p-2 rounded text-xs" style={{ background: "var(--color-warning-dim)", color: "var(--color-warning)", border: "1px solid var(--color-warning)" }}>
             <strong>⚠ Bias-T警告:</strong> Bias-T対応のLNA等を使う場合のみ有効化してください。
@@ -859,11 +861,37 @@ const ICON_TABLE: { svg: string; label: string; desc: string }[] = [
 function ReleaseNotesContent() {
   return (
     <>
-      {/* v1.4.59 */}
+      {/* v1.4.60 */}
       <div className="flex items-center gap-3 mb-2">
+        <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.60</span>
+        <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-28</span>
+        <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: "var(--color-accent-light)", color: "var(--color-accent)" }}>最新</span>
+      </div>
+      <p className="text-xs mb-3" style={{ color: "var(--color-text-secondary)" }}>
+        2026-12-28、Nagano1 に ADS-B 用の RTL-SDR（Nooelec NESDR SMArt v5）を足し、FLARM 用（RTL-SDR Blog V4）と2本挿しにしました。
+        2本とも工場出荷のシリアルが 00000001 で同じだったため、ADS-B 用を 00001090 に書き換え、OGN の設定で FLARM 用をシリアルで指定しています。
+        再起動すると USB の番号が入れ替わるので、この指定が無いと OGN が ADS-B 用をつかむことがあります。
+      </p>
+
+      <Card title="FIX: OGN設定を保存すると、使う RTL-SDR の指定（DeviceSerial）が消えていた">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>設定画面の「OGN設定」を保存すると、受信機の設定ファイル（<code>/boot/rtlsdr-ogn.conf</code>）を決まった形から作り直すため、手で書き足した <code>DeviceSerial</code> が消えていました。ドングルを2本挿した受信機では、次に OGN が起動したとき別のドングルをつかみ、<strong>FLARM の受信が止まる</strong>おそれがありました。</li>
+          <li>保存の前の設定ファイルから <code>DeviceSerial</code> を読んで、作り直した設定にも書くようにしました。保存の結果の一覧に「引き継ぎ RF.DeviceSerial」と出ます。英数字と <code>. _ -</code> 以外を含む値は引き継ぎません。</li>
+          <li>ドングルが1本だけの受信機（<code>DeviceSerial</code> を書いていない受信機）では、保存される設定は前の版と1文字も変わりません。</li>
+        </ul>
+      </Card>
+
+      <Card title="FIX: 停電のあと ADS-B 受信の設定が「無効」と表示されることがあった">
+        <ul className="list-disc ml-5 space-y-1 text-sm" style={{ color: "var(--color-text-secondary)" }}>
+          <li>ADS-B 受信の設定の控え（<code>adsb-config.json</code>）を上書きした直後に電源が切れると、中身が 0 で埋まって読めなくなり、設定画面が ADS-B 受信を「無効」と表示することがありました（受信そのものは続いていました）。Nagano1 で 12-21 の保存がこの状態になっていました。</li>
+          <li>仮のファイルに書いてディスクまで書き終えてから差し替えるようにし、途中で電源が切れても前の内容か新しい内容のどちらかが残るようにしました。</li>
+        </ul>
+      </Card>
+
+      {/* v1.4.59 */}
+      <div className="flex items-center gap-3 mb-2 mt-6">
         <span className="text-base font-bold" style={{ color: "var(--color-accent)" }}>v1.4.59</span>
         <span className="text-sm" style={{ color: "var(--color-text-secondary)" }}>2026-12-21</span>
-        <span className="px-2 py-0.5 rounded text-xs font-medium" style={{ background: "var(--color-accent-light)", color: "var(--color-accent)" }}>最新</span>
       </div>
 
       <Card title="CHG: OpenなADS-B のデータ元を adsb.fi に変更">

@@ -10,6 +10,7 @@ import {
   readReceiverConf, readRtlsdrConf, restartOgnReceiver, writeConfFile,
 } from "@/lib/ogn-conf";
 import { loadSyncState, markReceiverConfSynced } from "@/lib/ogn-receiver-sync";
+import { buildRtlsdrConf, extractRtlsdrKeep, type RtlsdrKeep } from "@/lib/rtlsdr-conf-build";
 
 /** 保存の各段階の結果。画面にそのまま出して、どこで失敗したか分かるようにする */
 export interface StepResult {
@@ -86,42 +87,6 @@ async function getOgnConfig(): Promise<OgnConfig> {
     ognBinaryUrl: extractField(recv, /OGNBINARYURL\s*=\s*"([^"]*)"/),
     enableCoreOGNTeamRemoteAdmin: /^EnableCoreOGNTeamRemoteAdmin\s*=\s*"true"/mi.test(recv),
   };
-}
-
-/** Build a fresh rtlsdr-ogn.conf from config (Japan FLARM optimized, no GSM) */
-function buildRtlsdrConf(c: OgnConfig): string {
-  return `RF:
-{ FreqPlan   = 7;        # 7 = Japan (922.4 MHz FLARM band, 50 kHz x 3 ch)
-  FreqCorr   = ${c.freqCorr};
-  SampleRate = 2.0;
-
-  OGN:
-  { GainMode = 0;          # OGN-RF internal noise-window AGC steps from here
-    Gain     = ${c.gain};        # initial gain (dB) — AGC auto-adjusts
-    MinNoise = ${c.minNoise};        # AGC raises gain until measured noise reaches this
-    MaxNoise = ${c.maxNoise};       # AGC lowers gain if noise exceeds this
-  };
-};
-
-Demodulator:
-{ DetectSNR  = ${c.detectSNR};        # SNR threshold for FLARM packet decode
-  ScanMargin = 80.0;     # cover 3 Japan FLARM channels (922.351 / .402 / .449)
-};
-
-Position:
-{ Latitude   =   ${c.latitude};
-  Longitude  =   ${c.longitude};
-  Altitude   =        ${c.altitude};
-};
-
-APRS:
-{ Call = "${c.receiverName}";
-};
-
-HTTP:
-{ Port = ${c.httpPort};
-};
-`;
 }
 
 /** 所有者・パーミッションと、このプロセスから書けるかどうか */
@@ -267,10 +232,28 @@ function setConfLine(text: string, key: string, value: string): string {
   return (text === "" || text.endsWith("\n") ? text : text + "\n") + line + "\n";
 }
 
+/** 保存の前の rtlsdr-ogn.conf から、画面に無いが消すと受信が止まる項目(DeviceSerial)を読む。
+ *  正本(/boot)を先に、読めなければ /home/pi の写しを見る */
+async function readRtlsdrKeep(): Promise<RtlsdrKeep> {
+  const order = [RTLSDR_OGN_CONF_AUTHORITY, ...RTLSDR_OGN_CONF_PATHS.filter((p) => p !== RTLSDR_OGN_CONF_AUTHORITY)];
+  for (const p of order) {
+    try {
+      return extractRtlsdrKeep(normalizeNewlines(await readFile(p, "utf-8")));
+    } catch { /* 次を見る */ }
+  }
+  return {};
+}
+
 /** c は sanitizeOgnConfig を通したものだけを渡すこと(型・範囲・文字を検査済みの値) */
 async function saveOgnConfig(c: OgnConfig): Promise<SaveReport> {
   const steps: StepResult[] = [];
-  const conf = buildRtlsdrConf(c);
+  // 作り直しで DeviceSerial が消えると、ドングルを2本挿した受信機(Nagano1: FLARM 用 + ADS-B 用)で
+  // OGN が別のドングルをつかんで FLARM の受信が止まる(2026-12-28)。前の値を引き継ぐ
+  const keep = await readRtlsdrKeep();
+  if (keep.deviceSerial) {
+    steps.push({ label: "引き継ぎ RF.DeviceSerial", ok: true, detail: keep.deviceSerial });
+  }
+  const conf = buildRtlsdrConf(c, keep);
 
   // ── 設定ファイルを書く ──
   // 失敗を黙って捨てない。どのファイルにどの手段で書けたかを残す。
